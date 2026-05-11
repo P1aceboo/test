@@ -1,6 +1,6 @@
-# Payment Management Design
+# СУП: User Story создания и согласования заявки
 
-React/Vite mockup for a dense payment management page in Russian. The prototype covers payment creation, the payment register, and a detail drawer with approve/reject actions.
+React/Vite-мокап для первой части процесса СУП: менеджер создает заявку на платеж, а финансовый менеджер одобряет, отклоняет или возвращает ее на доработку.
 
 ## Run
 
@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-For a production-style check:
+Production check:
 
 ```bash
 npm run build
@@ -18,11 +18,13 @@ npm run preview
 
 ## Scenario
 
-- A manager creates a payment request with manager, counterparty, amount, currency, payment date, comment, and file.
-- A finance user reviews the payment register.
-- Clicking a row opens details in a drawer while preserving table context.
-- Payments in review can be accepted or rejected with a reason.
+- Менеджер заполняет заявку: менеджер, контрагент из Bitrix, сумма, дата платежа, тип платежа, основание, комментарий и файл.
+- СУП валидирует обязательные поля и создает заявку в статусе `На согласовании`.
+- Финансовый менеджер открывает очередь заявок и карточку конкретной заявки.
+- Финансовый менеджер выбирает решение: `Одобрить`, `Отклонить`, `Вернуть на доработку`.
+- При отклонении и возврате на доработку комментарий обязателен.
+- Менеджер получает уведомление о результате.
 
 ## Mock-Only
 
-All data is local mock data from `src/mockData.ts`. Upload, approve, reject, filtering, validation, and status changes are prototype interactions only and do not call APIs.
+Все данные локальные и находятся в `src/mockData.ts`. Мокап не вызывает Bitrix API, не загружает файлы и не сохраняет решения в backend.

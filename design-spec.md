@@ -2,51 +2,107 @@
 
 ## Screen Goal
 
-Provide one operational workspace for creating payment requests, scanning the payment register, and making approval decisions without leaving the list context.
+Показать первый рабочий сценарий СУП: менеджер создает заявку на платеж, система передает ее финансовому менеджеру, финансовый менеджер принимает формальное решение.
 
 ## Users And Workflow
 
-Primary users are payment managers, finance controllers, and treasury leads. Managers create requests and attach documents. Finance users review the queue, inspect risk flags, then accept or reject payments.
+Основные пользователи:
+
+- Менеджер: инициирует платеж и отвечает за полноту заявки.
+- Финансовый менеджер: проверяет заявку и принимает решение.
+
+Workflow:
+
+1. Менеджер заполняет обязательные поля.
+2. Система создает заявку в статусе `На согласовании`.
+3. Финансист открывает очередь заявок.
+4. Финансист открывает карточку заявки.
+5. Финансист одобряет, отклоняет или возвращает заявку на доработку.
+6. Система фиксирует решение и отправляет уведомление менеджеру.
 
 ## Information Hierarchy
 
-The page prioritizes current workload and decisions: summary metrics, creation form, payment register, then detail drawer. The drawer carries the current record ID, status, risk warning, facts, file, history, and final actions.
+Первый экран содержит:
+
+- краткую сводку по статусам заявок;
+- User Story в трех ролях: менеджер, СУП, финансист;
+- блок-схему процесса;
+- форму заявки менеджера;
+- очередь финансиста;
+- карточку заявки в drawer.
 
 ## Layout
 
-The prototype uses an Ant Design shell with fixed left navigation, sticky header, compact metric row, full-width form section, and full-width table section. The target working viewport is 1400px wide, with horizontal table scroll for long operational data.
+Интерфейс построен как плотный B2B-экран:
+
+- фиксированное боковое меню;
+- sticky header с названием сценария и primary action;
+- секции без декоративных карточек внутри карточек;
+- компактная таблица для очереди финансиста;
+- drawer для принятия решения без потери контекста таблицы.
 
 ## Components
 
-- `Layout`, `Sider`, `Header`, `Content` for B2B shell.
-- `Form`, `Select`, `InputNumber`, `DatePicker`, `Input.TextArea`, and `Upload.Dragger` for payment creation.
-- `Table` for the payment list.
-- `Drawer`, `Descriptions`, `Tabs`, `Alert`, and `Modal` for payment review.
-- `Tag`, `Badge`, `Statistic`, and `Tooltip` for compact metadata and status display.
+- `Layout`, `Sider`, `Header`, `Content` для рабочей оболочки.
+- `Statistic` для сводки.
+- `Form`, `Input`, `InputNumber`, `DatePicker`, `Select`, `Upload` для заявки менеджера.
+- `Table`, `Tag`, `Tooltip` для очереди финансиста.
+- `Drawer`, `Descriptions`, `Modal`, `Alert` для карточки заявки и решения.
 
 ## Tables
 
-Columns: ID, counterparty with INN, manager, amount, payment date, status, risk flags, payment purpose, row action. ID and action columns are fixed. Long counterparty names and payment purposes use ellipsis with tooltips.
+Очередь финансиста содержит:
+
+- ID заявки;
+- контрагента и ИНН;
+- менеджера;
+- сумму;
+- запрошенную дату платежа;
+- статус;
+- основание;
+- действие открытия карточки.
 
 ## Forms And Filters
 
-The creation form includes manager, counterparty, amount, currency, payment date, comment, and file. The register has quick search, filter button, refresh button, and segmented status filter. The demo state switch exposes default, validation/error, success, and empty states.
+Форма заявки содержит обязательные поля:
+
+- менеджер;
+- контрагент;
+- сумма;
+- дата платежа;
+- тип платежа;
+- основание;
+- комментарий;
+- файл.
+
+Фильтр очереди позволяет переключать статусы: `Все`, `На согласовании`, `Одобрена`, `Отклонена`, `На доработке`.
 
 ## Actions
 
-Primary action: create/send a payment. Row action: open details. Drawer actions: accept or reject. Reject opens a modal requiring a rejection reason. Disabled drawer actions communicate that only payments in review can be approved or rejected.
+- `Отправить на согласование`: создает заявку в статусе `На согласовании`.
+- `Открыть`: открывает drawer с деталями заявки.
+- `Одобрить`: переводит заявку в статус `Одобрена`.
+- `Отклонить`: переводит заявку в статус `Отклонена`, комментарий обязателен.
+- `На доработку`: переводит заявку в статус `На доработке`, комментарий обязателен.
 
 ## States
 
-Included states: default data, validation errors, success alert, empty table, service error alert, disabled approve/reject actions, long-content overflow, missing file, and risk warning.
+Показаны состояния:
+
+- заявка на согласовании;
+- одобренная заявка;
+- отклоненная заявка;
+- заявка на доработке;
+- disabled action для заявок, которые уже не ожидают решения;
+- модальные окна решений.
 
 ## Responsive Behavior
 
-At narrower widths the side navigation hides and the sticky header stacks. The table keeps horizontal scroll so money, dates, statuses, and actions stay stable. Drawer width is optimized for desktop review and should become full width on mobile in production.
+Основной viewport: 1400x900. На узких экранах боковое меню скрывается, блок-схема и развилки решения перестраиваются в одну колонку.
 
 ## Open Questions
 
-- Which roles can approve, reject, edit, or only view payments?
-- Should rejection require a predefined reason code in addition to free text?
-- Which file types and file-size limits are allowed?
-- Are payment dates validated against bank calendars and currency cut-off times?
+1. Роль финансового менеджера приходит из внешней системы авторизации или назначается в СУП?
+2. Может ли менеджер повторно отправить заявку после статуса `На доработке` в рамках того же ID?
+3. Дата платежа может быть изменена финансистом уже в этом сценарии или только в следующей части процесса?
+4. Файл один или несколько?

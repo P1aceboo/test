@@ -33,8 +33,8 @@ body {
   position: sticky;
   top: 0;
   z-index: 10;
-  height: 56px;
-  padding: 6px 16px;
+  height: 64px;
+  padding: 8px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -49,7 +49,7 @@ body {
 
 .content {
   min-width: 0;
-  padding: 12px;
+  padding: 14px 12px 12px;
   overflow: auto;
 }
 
@@ -57,51 +57,126 @@ body {
   margin-bottom: 12px;
 }
 
-.workSection {
-  padding: 12px;
-  margin-bottom: 12px;
+.metricBox,
+.workSection,
+.storyPanel {
   background: #ffffff;
   border: 1px solid #dfe5e2;
   border-radius: 6px;
 }
 
-.sectionHeader,
-.tableToolbar {
+.metricBox {
+  padding: 12px;
+}
+
+.workSection {
+  padding: 12px;
   margin-bottom: 12px;
 }
 
-.paymentForm .ant-form-item {
+.sectionHeader {
   margin-bottom: 12px;
 }
 
-.fullWidth {
-  width: 100%;
-}
-
-.compactUpload .ant-upload-drag {
-  height: 76px;
-}
-
-.compactUpload .ant-upload-drag-container {
+.sectionHeader.split {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.storyPanel {
+  min-height: 118px;
+  padding: 12px;
+}
+
+.storyPanel p {
+  min-height: 42px;
+  margin: 6px 0 10px;
+  color: #53605a;
+}
+
+.flow {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+
+.flowItem {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.flowCard {
+  flex: 1;
+  min-height: 96px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid #b7d7c4;
+  border-radius: 6px;
+  background: #f7fbf8;
+}
+
+.flowCard span {
+  color: #52615a;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.flowArrow {
+  width: 18px;
+  color: #58b07a;
+  font-weight: 700;
+  text-align: center;
+}
+
+.decisionGrid {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
-.formActions {
-  display: flex;
-  align-items: end;
-  justify-content: flex-end;
-  padding-bottom: 12px;
+.decision {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.decision.success {
+  color: #1f6d3a;
+  background: #edf8f1;
+  border: 1px solid #b7d7c4;
+}
+
+.decision.danger {
+  color: #a61d24;
+  background: #fff1f0;
+  border: 1px solid #ffccc7;
+}
+
+.decision.warning {
+  color: #ad6800;
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+}
+
+.paymentForm .ant-form-item {
+  margin-bottom: 10px;
+}
+
+.fullWidth,
+.drawerStack {
+  width: 100%;
 }
 
 .searchInput {
   width: 260px;
-}
-
-.inlineAlert {
-  margin-bottom: 12px;
 }
 
 .singleLine {
@@ -112,16 +187,16 @@ body {
   background: #edf8f1 !important;
 }
 
-.drawerStack {
-  width: 100%;
-}
-
 .ant-table-row {
   cursor: pointer;
 }
 
 .ant-table-cell {
   vertical-align: top;
+}
+
+.modalAlert {
+  margin-bottom: 12px;
 }
 
 @media (max-width: 1100px) {
@@ -140,7 +215,17 @@ body {
     padding: 8px;
   }
 
-  .formActions {
-    justify-content: flex-start;
+  .flow,
+  .decisionGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .flowArrow {
+    display: none;
+  }
+
+  .sectionHeader.split {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }

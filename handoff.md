@@ -2,39 +2,84 @@
 
 ## Preserve In Production
 
-Preserve the dense Ant Design layout, sticky header, compact form, fixed table ID/action columns, row-click detail drawer, visible status text, risk tags, and accept/reject actions in the drawer.
+- Плотную структуру рабочего экрана: сводка, User Story, блок-схема, форма, очередь, drawer.
+- Явное разделение ролей менеджера и финансового менеджера.
+- Статусы: `На согласовании`, `Одобрена`, `Отклонена`, `На доработке`.
+- Обязательный комментарий при отклонении и возврате на доработку.
+- Запрет действий согласования для заявок, которые уже получили решение.
 
 ## Mock-Only Parts
 
-Local mock data, the demo state switch, upload behavior, approve/reject toast messages, segmented filtering, and the static history timeline are prototype-only. They should be replaced by real data and API mutations.
+- Все данные берутся из `src/mockData.ts`.
+- Bitrix API не вызывается; контрагенты представлены локальным массивом.
+- Upload не сохраняет файл.
+- Решения в модальных окнах показывают toast, но не меняют backend-состояние.
 
 ## Data Contract
 
-Payment records need: ID, manager, counterparty name, INN, contract, purpose, amount, currency, payment date, creation time, status, priority, approver, comment, file metadata, and risk flags.
+Минимальный объект заявки:
+
+```ts
+type PaymentRequest = {
+  id: string;
+  createdAt: string;
+  manager: string;
+  counterparty: string;
+  inn: string;
+  amount: number;
+  currency: "RUB";
+  requestedPaymentDate: string;
+  basis: string;
+  comment: string;
+  fileName: string;
+  status: "На согласовании" | "Одобрена" | "Отклонена" | "На доработке";
+  financeDecision?: string;
+  financeComment?: string;
+};
+```
 
 ## API Assumptions
 
-Expected endpoints or equivalent service calls: list payments with filters and pagination, create payment draft/request, upload attachment, fetch payment details, approve payment, reject payment with reason, and fetch audit history.
+- `GET /api/counterparties/search?query=...` получает контрагентов из Bitrix.
+- `POST /api/payment-requests` создает заявку.
+- `GET /api/payment-requests?status=...` возвращает очередь финансиста.
+- `POST /api/payment-requests/{id}/approve` одобряет заявку.
+- `POST /api/payment-requests/{id}/reject` отклоняет заявку.
+- `POST /api/payment-requests/{id}/return-for-revision` возвращает заявку на доработку.
 
 ## Interaction Details
 
-Clicking a table row opens the drawer and marks the row selected. Pressing Enter on a focused row should do the same. Accept is immediate in the mockup but may need confirmation in production for high-value payments. Reject opens a modal with required reason text.
+- Клик по строке таблицы открывает drawer.
+- Primary action в drawer - `Одобрить`.
+- Destructive action - `Отклонить`.
+- Neutral corrective action - `На доработку`.
+- После сохранения решения менеджеру должно уйти уведомление.
 
 ## Validation Rules
 
-Manager, counterparty, amount, currency, payment date, comment, and file are required. Amount must be greater than zero. Payment date should respect bank calendars, currency availability, and cut-off windows. File validation should check type, size, malware scan state, and upload completion.
+- Контрагент обязателен.
+- Сумма обязательна и больше 0.
+- Дата платежа обязательна.
+- Основание обязательно.
+- Комментарий менеджера обязателен.
+- Файл обязателен.
+- Комментарий финансиста обязателен для `Отклонить` и `На доработку`.
 
 ## Accessibility And Locale
 
-Keep keyboard access for table rows, drawer close, accept/reject, modal submit/cancel, and upload. Do not rely on color alone for statuses; retain visible Russian labels. Use Russian number/date formatting and preserve support for long company names, comments, and payment purposes.
+- Статусы не должны различаться только цветом: нужен текстовый Tag.
+- Все compact actions должны иметь текст или понятный label.
+- Длинные основания платежа обрезаются в таблице через ellipsis и раскрываются в Tooltip.
+- Форматы дат и суммы ориентированы на RU locale.
 
 ## Open Questions
 
-- Need role and approval matrix.
-- Need exact payment status lifecycle.
-- Need legal requirements for attachment retention.
-- Need bank integration constraints for currency payments.
+1. Нужно ли показывать менеджеру общий список всех заявок или только свои?
+2. Нужна ли отдельная роль администратора для назначения финансистов?
+3. Нужно ли хранить историю каждого изменения заявки уже в первом релизе?
 
 ## Implementation Risks
 
-Approval race conditions are likely if multiple finance users review the same queue. File upload and payment creation should be transactional enough that a request cannot be submitted with a missing or failed attachment. Currency payments may require extra fields that could change form layout.
+- Без backend-проверки прав пользователь может вызвать approve/reject напрямую.
+- Если Bitrix недоступен, создание заявки будет заблокировано без кеша контрагентов.
+- Если файл обязателен, нужно заранее определить лимиты размера и допустимые форматы.
