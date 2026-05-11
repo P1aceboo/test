@@ -1,4 +1,4 @@
-export type RequestStatus = "На согласовании" | "Одобрена" | "Отклонена" | "На доработке";
+export type RequestStatus = "На согласовании" | "Одобрена" | "Оплачено" | "Отклонена" | "На доработке";
 
 export type PaymentRequest = {
   id: string;
@@ -7,13 +7,14 @@ export type PaymentRequest = {
   counterparty: string;
   inn: string;
   amount: number;
-  currency: "RUB";
+  currency: "RUB" | "USD" | "EUR" | "CNY";
   requestedPaymentDate: string;
   basis: string;
   comment: string;
   fileNames: string[];
   status: RequestStatus;
   approvedPaymentDate?: string;
+  actualPaymentDate?: string;
   financeDecision?: string;
   financeComment?: string;
 };
@@ -21,6 +22,7 @@ export type PaymentRequest = {
 export const statusColor: Record<RequestStatus, string> = {
   "На согласовании": "processing",
   "Одобрена": "success",
+  "Оплачено": "cyan",
   "Отклонена": "error",
   "На доработке": "warning",
 };
@@ -55,7 +57,7 @@ export const requests: PaymentRequest[] = [
     counterparty: "АО Балтийские промышленные поставки",
     inn: "7806129045",
     amount: 365000,
-    currency: "RUB",
+    currency: "USD",
     requestedPaymentDate: "17.05.2026",
     basis: "Оплата комплектующих для склада N2",
     comment: "Документы приложены, сумма сверена с закупками.",
@@ -64,6 +66,24 @@ export const requests: PaymentRequest[] = [
     approvedPaymentDate: "19.05.2026",
     financeDecision: "Одобрить",
     financeComment: "Дата платежа изменена с 17.05.2026 на 19.05.2026 с учетом календаря.",
+  },
+  {
+    id: "PAY-2026-0512-003",
+    createdAt: "12.05.2026 08:55",
+    manager: "Анна Петрова",
+    counterparty: "ООО Минск Ритейл Групп",
+    inn: "190345672",
+    amount: 21800,
+    currency: "EUR",
+    requestedPaymentDate: "13.05.2026",
+    basis: "Оплата маркетинговых услуг за апрель",
+    comment: "Счет согласован с руководителем направления.",
+    fileNames: ["marketing_invoice_april.pdf", "act_marketing_april.pdf"],
+    status: "Оплачено",
+    approvedPaymentDate: "13.05.2026",
+    actualPaymentDate: "13.05.2026",
+    financeDecision: "Оплачено",
+    financeComment: "Счет оплачен по согласованной дате.",
   },
   {
     id: "PAY-2026-0511-014",

@@ -166,6 +166,12 @@ body {
   border: 1px solid #ffe58f;
 }
 
+.decision.paid {
+  color: #095c6b;
+  background: #e6fffb;
+  border: 1px solid #87e8de;
+}
+
 .paymentForm .ant-form-item {
   margin-bottom: 10px;
 }

@@ -1,6 +1,7 @@
 import {
   AuditOutlined,
   CheckCircleOutlined,
+  DollarOutlined,
   CloseCircleOutlined,
   FileTextOutlined,
   FormOutlined,
@@ -50,8 +51,8 @@ const money = new Intl.NumberFormat("ru-RU", {
   maximumFractionDigits: 2,
 });
 
-function formatAmount(value: number) {
-  return `${money.format(value)} RUB`;
+function formatAmount(value: number, currency: PaymentRequest["currency"]) {
+  return `${money.format(value)} ${currency}`;
 }
 
 const flowSteps = [
@@ -78,14 +79,17 @@ export function App() {
   const calendarRows = useMemo(
     () =>
       requests
-        .filter((item) => item.status === "Одобрена")
+        .filter((item) => item.status === "Одобрена" || item.status === "Оплачено")
         .map((item) => ({
           key: item.id,
           id: item.id,
           counterparty: item.counterparty,
           amount: item.amount,
+          currency: item.currency,
           paymentDate: item.approvedPaymentDate ?? item.requestedPaymentDate,
-          source: "Согласованная заявка",
+          actualPaymentDate: item.actualPaymentDate ?? "",
+          paymentStatus: item.status === "Оплачено" ? "Оплачено" : "Ожидает оплаты",
+          source: item.status === "Оплачено" ? "Оплаченный счет" : "Согласованная заявка",
         })),
     [],
   );
@@ -120,7 +124,7 @@ export function App() {
       dataIndex: "amount",
       width: 140,
       align: "right",
-      render: (value) => <Text strong>{formatAmount(value)}</Text>,
+      render: (value, row) => <Text strong>{formatAmount(value, row.currency)}</Text>,
     },
     { title: "Дата платежа", dataIndex: "requestedPaymentDate", width: 130 },
     {
@@ -220,7 +224,7 @@ export function App() {
               </Title>
             </Space>
             <Space>
-              <Tag color="processing">4 заявки в демо</Tag>
+                  <Tag color="processing">5 заявок в демо</Tag>
               <Button type="primary" icon={<PlusOutlined />}>
                 Новая заявка
               </Button>
@@ -229,22 +233,27 @@ export function App() {
 
           <Content className="content">
             <Row gutter={12} className="statsRow">
-              <Col span={6}>
+              <Col flex="1">
                 <section className="metricBox">
                   <Statistic title="На согласовании" value={1} suffix="заявка" />
                 </section>
               </Col>
-              <Col span={6}>
+              <Col flex="1">
                 <section className="metricBox">
                   <Statistic title="Одобрено" value={1} suffix="заявка" />
                 </section>
               </Col>
-              <Col span={6}>
+              <Col flex="1">
+                <section className="metricBox">
+                  <Statistic title="Оплачено" value={1} suffix="счет" />
+                </section>
+              </Col>
+              <Col flex="1">
                 <section className="metricBox">
                   <Statistic title="На доработке" value={1} suffix="заявка" />
                 </section>
               </Col>
-              <Col span={6}>
+              <Col flex="1">
                 <section className="metricBox">
                   <Statistic title="Отклонено" value={1} suffix="заявка" />
                 </section>
@@ -283,7 +292,7 @@ export function App() {
                 <Col span={8}>
                   <div className="storyPanel">
                     <Text strong>Финансист</Text>
-                    <p>Согласует, меняет дату платежа, отклоняет или возвращает заявку на доработку.</p>
+                  <p>Согласует, меняет дату платежа, отклоняет или возвращает заявку на доработку.</p>
                     <Tag icon={<CheckCircleOutlined />} color="success">
                       Решение фиксируется в истории
                     </Tag>
@@ -314,6 +323,7 @@ export function App() {
                 <div className="decision success">Одобрить → календарь по актуальной дате</div>
                 <div className="decision danger">Отклонить → статус “Отклонена”, комментарий обязателен</div>
                 <div className="decision warning">На доработку → тот же ID, дата может быть изменена</div>
+                <div className="decision paid">Оплачено → финальный статус счета</div>
               </div>
             </section>
 
@@ -340,12 +350,12 @@ export function App() {
                 }}
               >
                 <Row gutter={12}>
-                  <Col span={5}>
+                  <Col span={4}>
                     <Form.Item label="Менеджер" name="manager" required>
                       <Input disabled />
                     </Form.Item>
                   </Col>
-                  <Col span={7}>
+                  <Col span={6}>
                     <Form.Item label="Контрагент из Bitrix" name="counterparty" required>
                       <Select showSearch options={counterparties.map((value) => ({ value, label: value }))} />
                     </Form.Item>
@@ -355,12 +365,19 @@ export function App() {
                       <InputNumber min={0.01} precision={2} className="fullWidth" />
                     </Form.Item>
                   </Col>
+                  <Col span={3}>
+                    <Form.Item label="Валюта" name="currency" initialValue="RUB" required>
+                      <Select
+                        options={["RUB", "USD", "EUR", "CNY"].map((value) => ({ value, label: value }))}
+                      />
+                    </Form.Item>
+                  </Col>
                   <Col span={4}>
                     <Form.Item label="Дата платежа" name="date" required>
                       <DatePicker className="fullWidth" placeholder="Выберите дату" />
                     </Form.Item>
                   </Col>
-                  <Col span={4}>
+                  <Col span={3}>
                     <Form.Item label="Тип платежа" name="paymentType" required>
                       <Select options={[{ value: "Накладные расходы", label: "Накладные расходы" }]} />
                     </Form.Item>
@@ -430,7 +447,7 @@ export function App() {
                   <Select
                     value={statusFilter}
                     onChange={setStatusFilter}
-                    options={["Все", "На согласовании", "Одобрена", "Отклонена", "На доработке"].map((value) => ({
+                    options={["Все", "На согласовании", "Одобрена", "Оплачено", "Отклонена", "На доработке"].map((value) => ({
                       value,
                       label: value,
                     }))}
@@ -462,7 +479,7 @@ export function App() {
                   <Text type="secondary">Формируется по одобренным заявкам и актуальной дате платежа.</Text>
                 </div>
                 <Tag icon={<CalendarOutlined />} color="success">
-                  {calendarRows.length} согласованная оплата
+                  {calendarRows.length} счета в календаре
                 </Tag>
               </div>
               <Table
@@ -479,8 +496,19 @@ export function App() {
                     dataIndex: "amount",
                     width: 160,
                     align: "right",
-                    render: (value: number) => <Text strong>{formatAmount(value)}</Text>,
+                    render: (value: number, row: { currency: PaymentRequest["currency"] }) => (
+                      <Text strong>{formatAmount(value, row.currency)}</Text>
+                    ),
                   },
+                  {
+                    title: "Статус счета",
+                    dataIndex: "paymentStatus",
+                    width: 150,
+                    render: (value: string) => (
+                      <Tag color={value === "Оплачено" ? "cyan" : "success"}>{value}</Tag>
+                    ),
+                  },
+                  { title: "Дата оплаты", dataIndex: "actualPaymentDate", width: 140 },
                   { title: "Источник", dataIndex: "source", width: 190 },
                 ]}
               />
@@ -545,8 +573,12 @@ export function App() {
                 <br />
                 <Text type="secondary">ИНН {selected.inn}</Text>
               </Descriptions.Item>
-              <Descriptions.Item label="Сумма">{formatAmount(selected.amount)}</Descriptions.Item>
+              <Descriptions.Item label="Сумма">{formatAmount(selected.amount, selected.currency)}</Descriptions.Item>
+              <Descriptions.Item label="Валюта">{selected.currency}</Descriptions.Item>
               <Descriptions.Item label="Запрошенная дата платежа">{selected.requestedPaymentDate}</Descriptions.Item>
+              {selected.actualPaymentDate && (
+                <Descriptions.Item label="Дата фактической оплаты">{selected.actualPaymentDate}</Descriptions.Item>
+              )}
               <Descriptions.Item label="Основание">{selected.basis}</Descriptions.Item>
               <Descriptions.Item label="Комментарий менеджера">{selected.comment}</Descriptions.Item>
               <Descriptions.Item label="Файлы">
@@ -564,6 +596,13 @@ export function App() {
                 showIcon
                 type="warning"
                 message="Менеджер редактирует эту же заявку, может изменить дату платежа и повторно отправить ее на согласование."
+              />
+            )}
+            {selected.status === "Оплачено" && (
+              <Alert
+                showIcon
+                type="success"
+                message="Счет оплачен. Это финальный статус первой User Story."
               />
             )}
           </Space>
@@ -592,6 +631,15 @@ export function App() {
             <Form.Item label="Актуальная дата платежа">
               <DatePicker className="fullWidth" placeholder="Можно изменить дату перед согласованием" />
             </Form.Item>
+          )}
+          {decisionOpen === "approve" && (
+            <Alert
+              showIcon
+              type="info"
+              icon={<DollarOutlined />}
+              message="После фактической оплаты финансист сможет поставить статус счета “Оплачено”."
+              className="modalAlert"
+            />
           )}
           <Form.Item
             label={decisionOpen === "approve" ? "Комментарий финансиста" : "Комментарий к решению"}
