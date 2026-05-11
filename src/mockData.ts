@@ -11,8 +11,9 @@ export type PaymentRequest = {
   requestedPaymentDate: string;
   basis: string;
   comment: string;
-  fileName: string;
+  fileNames: string[];
   status: RequestStatus;
+  approvedPaymentDate?: string;
   financeDecision?: string;
   financeComment?: string;
 };
@@ -44,7 +45,7 @@ export const requests: PaymentRequest[] = [
     requestedPaymentDate: "16.05.2026",
     basis: "Счет N 184/05 за международную перевозку оборудования",
     comment: "Просьба согласовать оплату до пятницы, чтобы не сдвинуть дату отгрузки.",
-    fileName: "invoice_184_05.pdf",
+    fileNames: ["invoice_184_05.pdf", "contract_dp_14_26.pdf"],
     status: "На согласовании",
   },
   {
@@ -58,10 +59,11 @@ export const requests: PaymentRequest[] = [
     requestedPaymentDate: "17.05.2026",
     basis: "Оплата комплектующих для склада N2",
     comment: "Документы приложены, сумма сверена с закупками.",
-    fileName: "invoice_parts_may.pdf",
+    fileNames: ["invoice_parts_may.pdf", "specification_parts.xlsx", "delivery_terms.pdf"],
     status: "Одобрена",
+    approvedPaymentDate: "19.05.2026",
     financeDecision: "Одобрить",
-    financeComment: "Оплатить 17.05.2026 согласно заявке.",
+    financeComment: "Дата платежа изменена с 17.05.2026 на 19.05.2026 с учетом календаря.",
   },
   {
     id: "PAY-2026-0511-014",
@@ -74,10 +76,10 @@ export const requests: PaymentRequest[] = [
     requestedPaymentDate: "15.05.2026",
     basis: "Аванс за сервисное обслуживание производственной линии",
     comment: "Контрагент просит оплату до начала работ.",
-    fileName: "service_advance.pdf",
+    fileNames: ["service_advance.pdf"],
     status: "На доработке",
     financeDecision: "Вернуть на доработку",
-    financeComment: "Нужно приложить подписанный акт сверки и уточнить период услуги.",
+    financeComment: "Нужно приложить подписанный акт сверки и можно изменить дату платежа перед повторной отправкой.",
   },
   {
     id: "PAY-2026-0511-010",
@@ -90,7 +92,7 @@ export const requests: PaymentRequest[] = [
     requestedPaymentDate: "14.05.2026",
     basis: "Консультационные услуги за апрель",
     comment: "Оплата по договору RN-07/26.",
-    fileName: "consulting_april.pdf",
+    fileNames: ["consulting_april.pdf"],
     status: "Отклонена",
     financeDecision: "Отклонить",
     financeComment: "Сумма в счете отличается от суммы заявки.",

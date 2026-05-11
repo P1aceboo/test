@@ -8,6 +8,7 @@ import {
   PlusOutlined,
   SearchOutlined,
   SendOutlined,
+  CalendarOutlined,
   SyncOutlined,
   WalletOutlined,
 } from "@ant-design/icons";
@@ -54,11 +55,12 @@ function formatAmount(value: number) {
 }
 
 const flowSteps = [
-  { title: "Менеджер", text: "Создает заявку и прикладывает основание" },
+  { title: "Менеджер", text: "Создает заявку и прикладывает несколько файлов" },
   { title: "СУП", text: "Проверяет обязательные поля и ставит статус На согласовании" },
-  { title: "Финансист", text: "Проверяет сумму, контрагента, дату и файл" },
+  { title: "Финансист", text: "Проверяет сумму, контрагента, дату и файлы" },
   { title: "Решение", text: "Одобрить, отклонить или вернуть на доработку" },
-  { title: "Уведомление", text: "Менеджер получает результат и комментарий" },
+  { title: "Календарь", text: "Одобренная заявка попадает в платежный календарь" },
+  { title: "Менеджер", text: "Получает результат и при доработке правит тот же ID" },
 ];
 
 export function App() {
@@ -72,6 +74,21 @@ export function App() {
     if (statusFilter === "Все") return requests;
     return requests.filter((item) => item.status === statusFilter);
   }, [statusFilter]);
+
+  const calendarRows = useMemo(
+    () =>
+      requests
+        .filter((item) => item.status === "Одобрена")
+        .map((item) => ({
+          key: item.id,
+          id: item.id,
+          counterparty: item.counterparty,
+          amount: item.amount,
+          paymentDate: item.approvedPaymentDate ?? item.requestedPaymentDate,
+          source: "Согласованная заявка",
+        })),
+    [],
+  );
 
   const columns: ColumnsType<PaymentRequest> = [
     {
@@ -239,8 +256,8 @@ export function App() {
                 <div>
                   <Title level={5}>User Story: создание и согласование заявки</Title>
                   <Text type="secondary">
-                    Как менеджер, я хочу передать платеж финансисту в едином контуре, чтобы платеж был виден,
-                    проверен и получил формальное решение.
+                    Как менеджер, я хочу передать платеж финансисту в едином контуре, чтобы платеж был
+                    виден, проверен и после согласования попал в платежный календарь.
                   </Text>
                 </div>
               </div>
@@ -248,7 +265,7 @@ export function App() {
                 <Col span={8}>
                   <div className="storyPanel">
                     <Text strong>Менеджер</Text>
-                    <p>Заполняет контрагента, сумму, дату платежа, основание, комментарий и файл.</p>
+                    <p>Заполняет контрагента, сумму, дату платежа, основание, комментарий и несколько файлов.</p>
                     <Tag icon={<SendOutlined />} color="processing">
                       Статус после отправки: На согласовании
                     </Tag>
@@ -266,7 +283,7 @@ export function App() {
                 <Col span={8}>
                   <div className="storyPanel">
                     <Text strong>Финансист</Text>
-                    <p>Согласует, отклоняет или возвращает заявку на доработку с обязательным комментарием.</p>
+                    <p>Согласует, меняет дату платежа, отклоняет или возвращает заявку на доработку.</p>
                     <Tag icon={<CheckCircleOutlined />} color="success">
                       Решение фиксируется в истории
                     </Tag>
@@ -294,9 +311,9 @@ export function App() {
                 ))}
               </div>
               <div className="decisionGrid">
-                <div className="decision success">Одобрить → статус “Одобрена”</div>
+                <div className="decision success">Одобрить → календарь по актуальной дате</div>
                 <div className="decision danger">Отклонить → статус “Отклонена”, комментарий обязателен</div>
-                <div className="decision warning">На доработку → комментарий обязателен</div>
+                <div className="decision warning">На доработку → тот же ID, дата может быть изменена</div>
               </div>
             </section>
 
@@ -361,14 +378,45 @@ export function App() {
                     </Form.Item>
                   </Col>
                   <Col span={6}>
-                    <Form.Item label="Файл" required>
-                      <Upload beforeUpload={() => false} maxCount={1}>
+                    <Form.Item label="Файлы" required>
+                      <Upload beforeUpload={() => false} multiple defaultFileList={[
+                        { uid: "1", name: "invoice_184_05.pdf", status: "done" },
+                        { uid: "2", name: "contract_dp_14_26.pdf", status: "done" },
+                      ]}>
                         <Button icon={<FileTextOutlined />}>invoice_184_05.pdf</Button>
                       </Upload>
                     </Form.Item>
                   </Col>
                 </Row>
               </Form>
+            </section>
+
+            <section className="workSection">
+              <div className="sectionHeader split">
+                <div>
+                  <Title level={5}>Повторная отправка после доработки</Title>
+                  <Text type="secondary">
+                    Менеджер исправляет заявку в том же ID, может изменить дату платежа и приложить новые файлы.
+                  </Text>
+                </div>
+                <Button icon={<SyncOutlined />}>Повторно отправить</Button>
+              </div>
+              <Row gutter={12}>
+                <Col span={5}>
+                  <Input value="PAY-2026-0511-014" disabled />
+                </Col>
+                <Col span={5}>
+                  <DatePicker className="fullWidth" placeholder="Новая дата платежа" />
+                </Col>
+                <Col span={9}>
+                  <Input value="Добавлен акт сверки, дата платежа изменена по замечанию финансиста" />
+                </Col>
+                <Col span={5}>
+                  <Upload beforeUpload={() => false} multiple>
+                    <Button icon={<FileTextOutlined />}>Добавить файлы</Button>
+                  </Upload>
+                </Col>
+              </Row>
             </section>
 
             <section className="workSection">
@@ -404,6 +452,37 @@ export function App() {
                     setDrawerOpen(true);
                   },
                 })}
+              />
+            </section>
+
+            <section className="workSection">
+              <div className="sectionHeader split">
+                <div>
+                  <Title level={5}>Платежный календарь</Title>
+                  <Text type="secondary">Формируется по одобренным заявкам и актуальной дате платежа.</Text>
+                </div>
+                <Tag icon={<CalendarOutlined />} color="success">
+                  {calendarRows.length} согласованная оплата
+                </Tag>
+              </div>
+              <Table
+                size="small"
+                rowKey="id"
+                dataSource={calendarRows}
+                pagination={false}
+                columns={[
+                  { title: "Дата платежа", dataIndex: "paymentDate", width: 150 },
+                  { title: "Заявка", dataIndex: "id", width: 170 },
+                  { title: "Контрагент", dataIndex: "counterparty", ellipsis: true },
+                  {
+                    title: "Сумма",
+                    dataIndex: "amount",
+                    width: 160,
+                    align: "right",
+                    render: (value: number) => <Text strong>{formatAmount(value)}</Text>,
+                  },
+                  { title: "Источник", dataIndex: "source", width: 190 },
+                ]}
               />
             </section>
           </Content>
@@ -470,12 +549,23 @@ export function App() {
               <Descriptions.Item label="Запрошенная дата платежа">{selected.requestedPaymentDate}</Descriptions.Item>
               <Descriptions.Item label="Основание">{selected.basis}</Descriptions.Item>
               <Descriptions.Item label="Комментарий менеджера">{selected.comment}</Descriptions.Item>
-              <Descriptions.Item label="Файл">
-                <Button size="small" icon={<FileTextOutlined />}>
-                  {selected.fileName}
-                </Button>
+              <Descriptions.Item label="Файлы">
+                <Space size={6} wrap>
+                  {selected.fileNames.map((fileName) => (
+                    <Button key={fileName} size="small" icon={<FileTextOutlined />}>
+                      {fileName}
+                    </Button>
+                  ))}
+                </Space>
               </Descriptions.Item>
             </Descriptions>
+            {selected.status === "На доработке" && (
+              <Alert
+                showIcon
+                type="warning"
+                message="Менеджер редактирует эту же заявку, может изменить дату платежа и повторно отправить ее на согласование."
+              />
+            )}
           </Space>
         )}
       </Drawer>
@@ -494,9 +584,14 @@ export function App() {
             <Alert
               showIcon
               type="success"
-              message="После одобрения заявка получает статус “Одобрена” и может перейти в платежный календарь."
+              message="После одобрения заявка получает статус “Одобрена” и попадает в платежный календарь."
               className="modalAlert"
             />
+          )}
+          {decisionOpen === "approve" && (
+            <Form.Item label="Актуальная дата платежа">
+              <DatePicker className="fullWidth" placeholder="Можно изменить дату перед согласованием" />
+            </Form.Item>
           )}
           <Form.Item
             label={decisionOpen === "approve" ? "Комментарий финансиста" : "Комментарий к решению"}
