@@ -12,6 +12,7 @@ import {
   SaveOutlined,
   SearchOutlined,
   SendOutlined,
+  WarningOutlined,
   WalletOutlined,
 } from "@ant-design/icons";
 import {
@@ -68,6 +69,25 @@ function formatAmount(value: number, currency: PaymentRequest["currency"]) {
   return `${money.format(value)} ${currency}`;
 }
 
+const currentDate = new Date(2026, 4, 12);
+
+function parseRuDate(value: string) {
+  const [day, month, year] = value.split(".").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function getPaymentDate(item: Pick<PaymentRequest, "approvedPaymentDate" | "requestedPaymentDate">) {
+  return item.approvedPaymentDate ?? item.requestedPaymentDate;
+}
+
+function isOverdue(item: Pick<PaymentRequest, "requestStatus" | "paymentStatus" | "approvedPaymentDate" | "requestedPaymentDate">) {
+  return (
+    item.requestStatus === "Одобрена" &&
+    item.paymentStatus !== "Оплачено" &&
+    parseRuDate(getPaymentDate(item)) < currentDate
+  );
+}
+
 const requestStatusOptions: Array<FilterValue<RequestStatus>> = [
   "Все",
   "Черновик",
@@ -122,20 +142,24 @@ export function App() {
   const calendarRows = useMemo(
     () =>
       requests
-        .filter((item) => item.requestStatus === "Одобрена")
+        .filter((item) => item.requestStatus === "Одобрена" && item.paymentStatus !== "Оплачено")
         .map((item) => ({
           key: item.id,
           id: item.id,
           counterparty: item.counterparty,
           amount: item.amount,
           currency: item.currency,
-          paymentDate: item.approvedPaymentDate ?? item.requestedPaymentDate,
+          paymentDate: getPaymentDate(item),
           paymentStatus: item.paymentStatus,
           paidAmount: item.paidAmount,
+          overdue: isOverdue(item),
           source: item.linkedPaymentIds.length ? item.linkedPaymentIds.join(", ") : "Заявка без платежа",
-        })),
+        }))
+        .sort((a, b) => Number(b.overdue) - Number(a.overdue)),
     [],
   );
+
+  const overdueRows = useMemo(() => calendarRows.filter((item) => item.overdue), [calendarRows]);
 
   const selectedPayments = useMemo(
     () => (selected ? manualPayments.filter((item) => item.requestId === selected.id) : []),
@@ -195,6 +219,19 @@ export function App() {
       dataIndex: "paymentStatus",
       width: 160,
       render: (value: PaymentStatus) => <Tag color={paymentStatusColor[value]}>{value}</Tag>,
+    },
+    {
+      title: "Просрочка",
+      key: "overdue",
+      width: 130,
+      render: (_, row) =>
+        isOverdue(row) ? (
+          <Tag icon={<WarningOutlined />} color="error">
+            Просрочено
+          </Tag>
+        ) : (
+          <Text type="secondary">нет</Text>
+        ),
     },
     {
       title: "Оплачено",
@@ -314,6 +351,27 @@ export function App() {
           </Header>
 
           <Content className="content">
+            <Alert
+              className="overdueAlert"
+              type="error"
+              showIcon
+              icon={<WarningOutlined />}
+              message="Просроченные заявки"
+              description={
+                overdueRows.length ? (
+                  <Space wrap>
+                    {overdueRows.map((item) => (
+                      <Tag key={item.id} color="error">
+                        {item.id} · {item.paymentDate} · {formatAmount(item.amount, item.currency)}
+                      </Tag>
+                    ))}
+                  </Space>
+                ) : (
+                  "Нет просроченных заявок"
+                )
+              }
+            />
+
             <Row gutter={12} className="statsRow">
               <Col flex="1">
                 <section className="metricBox">
@@ -327,7 +385,7 @@ export function App() {
               </Col>
               <Col flex="1">
                 <section className="metricBox">
-                  <Statistic title="Одобрены" value={4} suffix="заявки" />
+                  <Statistic title="Одобрены" value={5} suffix="заявок" />
                 </section>
               </Col>
               <Col flex="1">
@@ -338,6 +396,11 @@ export function App() {
               <Col flex="1">
                 <section className="metricBox">
                   <Statistic title="Оплачено/частично" value={2} suffix="заявки" />
+                </section>
+              </Col>
+              <Col flex="1">
+                <section className="metricBox metricBoxDanger">
+                  <Statistic title="Просрочено" value={1} suffix="заявка" />
                 </section>
               </Col>
             </Row>
@@ -603,7 +666,7 @@ export function App() {
                 <div>
                   <Title level={5}>Платежный календарь</Title>
                   <Text type="secondary">
-                    Формируется по одобренным заявкам и показывает плановые, частичные и закрытые оплаты.
+                    Активный план оплат: сюда попадают только одобренные заявки, которые еще не оплачены полностью. Просроченные остаются в календаре и подсвечиваются до закрытия оплаты.
                   </Text>
                 </div>
                 <Tag icon={<CalendarOutlined />} color="success">
@@ -616,7 +679,19 @@ export function App() {
                 dataSource={calendarRows}
                 pagination={false}
                 columns={[
-                  { title: "Дата платежа", dataIndex: "paymentDate", width: 140 },
+                  {
+                    title: "Дата платежа",
+                    dataIndex: "paymentDate",
+                    width: 150,
+                    render: (value, row) => (
+                      <Space size={4}>
+                        <Text type={row.overdue ? "danger" : undefined} strong={row.overdue}>
+                          {value}
+                        </Text>
+                        {row.overdue ? <WarningOutlined className="dangerIcon" /> : null}
+                      </Space>
+                    ),
+                  },
                   { title: "Заявка", dataIndex: "id", width: 170 },
                   { title: "Контрагент", dataIndex: "counterparty", ellipsis: true },
                   {
@@ -639,8 +714,22 @@ export function App() {
                     width: 160,
                     render: (value: PaymentStatus) => <Tag color={paymentStatusColor[value]}>{value}</Tag>,
                   },
+                  {
+                    title: "Состояние",
+                    dataIndex: "overdue",
+                    width: 140,
+                    render: (value: boolean) =>
+                      value ? (
+                        <Tag icon={<WarningOutlined />} color="error">
+                          Просрочено
+                        </Tag>
+                      ) : (
+                        <Tag color="success">В плане</Tag>
+                      ),
+                  },
                   { title: "Источник платежа", dataIndex: "source", width: 190 },
                 ]}
+                rowClassName={(row) => (row.overdue ? "overdueRow" : "")}
               />
             </section>
           </Content>
@@ -700,6 +789,8 @@ export function App() {
               message={
                 selected.requestStatus === "На согласовании"
                   ? "Заявка ожидает решения финансиста."
+                  : isOverdue(selected)
+                    ? "Заявка просрочена: плановая дата платежа прошла, оплата не закрыта."
                   : `Статус заявки: ${selected.requestStatus}. Статус оплаты: ${selected.paymentStatus}.`
               }
             />

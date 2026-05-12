@@ -57,6 +57,14 @@ body {
   margin-bottom: 12px;
 }
 
+.overdueAlert {
+  margin-bottom: 12px;
+}
+
+.dangerIcon {
+  color: #cf1322;
+}
+
 .metricBox,
 .workSection,
 .storyPanel {
@@ -67,6 +75,11 @@ body {
 
 .metricBox {
   padding: 12px;
+}
+
+.metricBoxDanger {
+  border-color: #ffccc7;
+  background: #fff7f6;
 }
 
 .workSection {
@@ -206,6 +219,10 @@ body {
 
 .selectedRow td {
   background: #edf8f1 !important;
+}
+
+.overdueRow td {
+  background: #fff1f0 !important;
 }
 
 .ant-table-row {
