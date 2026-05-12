@@ -1,16 +1,17 @@
 import {
   AuditOutlined,
+  CalendarOutlined,
   CheckCircleOutlined,
-  DollarOutlined,
   CloseCircleOutlined,
+  EditOutlined,
   FileTextOutlined,
-  FormOutlined,
   InboxOutlined,
+  LinkOutlined,
   PlusOutlined,
+  ReloadOutlined,
+  SaveOutlined,
   SearchOutlined,
   SendOutlined,
-  CalendarOutlined,
-  SyncOutlined,
   WalletOutlined,
 } from "@ant-design/icons";
 import {
@@ -41,10 +42,22 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useMemo, useState } from "react";
-import { counterparties, PaymentRequest, requests, RequestStatus, statusColor } from "./mockData";
+import {
+  counterparties,
+  manualPayments,
+  PaymentRequest,
+  PaymentStatus,
+  paymentStatusColor,
+  requests,
+  RequestStatus,
+  requestStatusColor,
+  UserRole,
+} from "./mockData";
 
 const { Header, Sider, Content } = Layout;
 const { Text, Title } = Typography;
+
+type FilterValue<T extends string> = T | "Все";
 
 const money = new Intl.NumberFormat("ru-RU", {
   minimumFractionDigits: 2,
@@ -55,31 +68,61 @@ function formatAmount(value: number, currency: PaymentRequest["currency"]) {
   return `${money.format(value)} ${currency}`;
 }
 
-const flowSteps = [
-  { title: "Менеджер", text: "Создает заявку и прикладывает несколько файлов" },
-  { title: "СУП", text: "Проверяет обязательные поля и ставит статус На согласовании" },
-  { title: "Финансист", text: "Проверяет сумму, контрагента, дату и файлы" },
-  { title: "Решение", text: "Одобрить, отклонить или вернуть на доработку" },
-  { title: "Календарь", text: "Одобренная заявка попадает в платежный календарь" },
-  { title: "Менеджер", text: "Получает результат и при доработке правит тот же ID" },
+const requestStatusOptions: Array<FilterValue<RequestStatus>> = [
+  "Все",
+  "Черновик",
+  "На согласовании",
+  "Одобрена",
+  "На доработке",
+  "Отклонена",
 ];
 
+const paymentStatusOptions: Array<FilterValue<PaymentStatus>> = [
+  "Все",
+  "Не оплачено",
+  "Запланирован",
+  "Частично оплачено",
+  "Оплачено",
+];
+
+const roleOptions: Array<FilterValue<UserRole>> = ["Все", "Менеджер", "Логист", "Бухгалтер", "Финансист"];
+const currencyOptions: Array<FilterValue<PaymentRequest["currency"]>> = ["Все", "RUB", "USD", "EUR", "CNY"];
+
 export function App() {
-  const [selected, setSelected] = useState<PaymentRequest | null>(requests[0]);
+  const [selected, setSelected] = useState<PaymentRequest | null>(requests[1]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [decisionOpen, setDecisionOpen] = useState<"approve" | "reject" | "revision" | null>(null);
-  const [statusFilter, setStatusFilter] = useState<RequestStatus | "Все">("Все");
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [searchValue, setSearchValue] = useState("");
+  const [requestStatusFilter, setRequestStatusFilter] = useState<FilterValue<RequestStatus>>("Все");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<FilterValue<PaymentStatus>>("Все");
+  const [roleFilter, setRoleFilter] = useState<FilterValue<UserRole>>("Все");
+  const [currencyFilter, setCurrencyFilter] = useState<FilterValue<PaymentRequest["currency"]>>("Все");
   const [messageApi, contextHolder] = message.useMessage();
 
   const filteredRows = useMemo(() => {
-    if (statusFilter === "Все") return requests;
-    return requests.filter((item) => item.status === statusFilter);
-  }, [statusFilter]);
+    const normalizedSearch = searchValue.trim().toLowerCase();
+    return requests.filter((item) => {
+      const matchesSearch =
+        !normalizedSearch ||
+        item.id.toLowerCase().includes(normalizedSearch) ||
+        item.counterparty.toLowerCase().includes(normalizedSearch) ||
+        item.inn.includes(normalizedSearch);
+      const matchesRequestStatus =
+        requestStatusFilter === "Все" || item.requestStatus === requestStatusFilter;
+      const matchesPaymentStatus =
+        paymentStatusFilter === "Все" || item.paymentStatus === paymentStatusFilter;
+      const matchesRole = roleFilter === "Все" || item.creatorRole === roleFilter;
+      const matchesCurrency = currencyFilter === "Все" || item.currency === currencyFilter;
+
+      return matchesSearch && matchesRequestStatus && matchesPaymentStatus && matchesRole && matchesCurrency;
+    });
+  }, [currencyFilter, paymentStatusFilter, requestStatusFilter, roleFilter, searchValue]);
 
   const calendarRows = useMemo(
     () =>
       requests
-        .filter((item) => item.status === "Одобрена" || item.status === "Оплачено")
+        .filter((item) => item.requestStatus === "Одобрена")
         .map((item) => ({
           key: item.id,
           id: item.id,
@@ -87,25 +130,40 @@ export function App() {
           amount: item.amount,
           currency: item.currency,
           paymentDate: item.approvedPaymentDate ?? item.requestedPaymentDate,
-          actualPaymentDate: item.actualPaymentDate ?? "",
-          paymentStatus: item.status === "Оплачено" ? "Оплачено" : "Ожидает оплаты",
-          source: item.status === "Оплачено" ? "Оплаченный счет" : "Согласованная заявка",
+          paymentStatus: item.paymentStatus,
+          paidAmount: item.paidAmount,
+          source: item.linkedPaymentIds.length ? item.linkedPaymentIds.join(", ") : "Заявка без платежа",
         })),
     [],
   );
 
-  const columns: ColumnsType<PaymentRequest> = [
+  const selectedPayments = useMemo(
+    () => (selected ? manualPayments.filter((item) => item.requestId === selected.id) : []),
+    [selected],
+  );
+
+  const requestColumns: ColumnsType<PaymentRequest> = [
     {
       title: "ID",
       dataIndex: "id",
-      width: 154,
-      fixed: "left",
+      width: 158,
       render: (value) => <Text copyable>{value}</Text>,
+    },
+    {
+      title: "Инициатор",
+      dataIndex: "creator",
+      width: 170,
+      render: (_, row) => (
+        <Space direction="vertical" size={0}>
+          <Text strong>{row.creator}</Text>
+          <Text type="secondary">{row.creatorRole}</Text>
+        </Space>
+      ),
     },
     {
       title: "Контрагент",
       dataIndex: "counterparty",
-      width: 240,
+      width: 260,
       ellipsis: true,
       render: (value, row) => (
         <Space direction="vertical" size={0}>
@@ -118,25 +176,44 @@ export function App() {
         </Space>
       ),
     },
-    { title: "Менеджер", dataIndex: "manager", width: 145 },
     {
       title: "Сумма",
       dataIndex: "amount",
-      width: 140,
+      width: 145,
       align: "right",
       render: (value, row) => <Text strong>{formatAmount(value, row.currency)}</Text>,
     },
-    { title: "Дата платежа", dataIndex: "requestedPaymentDate", width: 130 },
+    { title: "Дата платежа", dataIndex: "requestedPaymentDate", width: 128 },
     {
-      title: "Статус",
-      dataIndex: "status",
+      title: "Статус заявки",
+      dataIndex: "requestStatus",
       width: 150,
-      render: (value: RequestStatus) => <Tag color={statusColor[value]}>{value}</Tag>,
+      render: (value: RequestStatus) => <Tag color={requestStatusColor[value]}>{value}</Tag>,
+    },
+    {
+      title: "Статус оплаты",
+      dataIndex: "paymentStatus",
+      width: 160,
+      render: (value: PaymentStatus) => <Tag color={paymentStatusColor[value]}>{value}</Tag>,
+    },
+    {
+      title: "Оплачено",
+      dataIndex: "paidAmount",
+      width: 145,
+      align: "right",
+      render: (value, row) => <Text>{formatAmount(value, row.currency)}</Text>,
+    },
+    {
+      title: "Файлы",
+      dataIndex: "fileNames",
+      width: 120,
+      render: (files: string[]) =>
+        files.length ? <Tag icon={<FileTextOutlined />}>{files.length}</Tag> : <Text type="secondary">нет</Text>,
     },
     {
       title: "Основание",
       dataIndex: "basis",
-      width: 360,
+      width: 340,
       ellipsis: true,
       render: (value) => (
         <Tooltip title={value}>
@@ -147,8 +224,7 @@ export function App() {
     {
       title: "",
       key: "actions",
-      fixed: "right",
-      width: 96,
+      width: 100,
       render: (_, row) => (
         <Button
           size="small"
@@ -173,12 +249,18 @@ export function App() {
   const decisionAction = () => {
     if (!decisionOpen || !selected) return;
     const result = {
-      approve: "одобрена",
+      approve: "одобрена. Статус оплаты установлен: Не оплачено",
       reject: "отклонена",
       revision: "возвращена на доработку",
     }[decisionOpen];
-    messageApi.success(`Заявка ${selected.id} ${result}. Менеджер получил уведомление.`);
+    messageApi.success(`Заявка ${selected.id} ${result}.`);
     setDecisionOpen(null);
+  };
+
+  const attachPaymentAction = () => {
+    if (!selected) return;
+    messageApi.success(`Платеж создан и прикреплен к заявке ${selected.id}. Статус оплаты пересчитан.`);
+    setAttachOpen(false);
   };
 
   return (
@@ -206,25 +288,25 @@ export function App() {
           </div>
           <Menu
             mode="inline"
-            defaultSelectedKeys={["story"]}
+            defaultSelectedKeys={["workspace"]}
             items={[
-              { key: "story", icon: <FormOutlined />, label: "User Story" },
-              { key: "requests", icon: <FileTextOutlined />, label: "Заявки" },
-              { key: "approval", icon: <AuditOutlined />, label: "Согласование" },
-              { key: "archive", icon: <InboxOutlined />, label: "Архив решений" },
+              { key: "workspace", icon: <FileTextOutlined />, label: "Рабочая страница" },
+              { key: "requests", icon: <InboxOutlined />, label: "Все заявки" },
+              { key: "approval", icon: <AuditOutlined />, label: "Очередь финансиста" },
+              { key: "calendar", icon: <CalendarOutlined />, label: "Платежный календарь" },
             ]}
           />
         </Sider>
         <Layout>
           <Header className="stickyHeader">
             <Space direction="vertical" size={0}>
-              <Text type="secondary">СУП / первый сценарий согласования</Text>
+              <Text type="secondary">СУП / заявки на платеж</Text>
               <Title level={4} className="pageTitle">
-                Менеджер создает заявку, финансист принимает решение
+                Рабочая страница менеджера и финансиста
               </Title>
             </Space>
             <Space>
-                  <Tag color="processing">5 заявок в демо</Tag>
+              <Tag color="processing">{requests.length} заявок в демо</Tag>
               <Button type="primary" icon={<PlusOutlined />}>
                 Новая заявка
               </Button>
@@ -235,232 +317,84 @@ export function App() {
             <Row gutter={12} className="statsRow">
               <Col flex="1">
                 <section className="metricBox">
+                  <Statistic title="Черновики" value={1} suffix="заявка" />
+                </section>
+              </Col>
+              <Col flex="1">
+                <section className="metricBox">
                   <Statistic title="На согласовании" value={1} suffix="заявка" />
                 </section>
               </Col>
               <Col flex="1">
                 <section className="metricBox">
-                  <Statistic title="Одобрено" value={1} suffix="заявка" />
+                  <Statistic title="Одобрены" value={4} suffix="заявки" />
                 </section>
               </Col>
               <Col flex="1">
                 <section className="metricBox">
-                  <Statistic title="Оплачено" value={1} suffix="счет" />
+                  <Statistic title="Не оплачено" value={2} suffix="заявки" />
                 </section>
               </Col>
               <Col flex="1">
                 <section className="metricBox">
-                  <Statistic title="На доработке" value={1} suffix="заявка" />
-                </section>
-              </Col>
-              <Col flex="1">
-                <section className="metricBox">
-                  <Statistic title="Отклонено" value={1} suffix="заявка" />
+                  <Statistic title="Оплачено/частично" value={2} suffix="заявки" />
                 </section>
               </Col>
             </Row>
 
             <section className="workSection">
-              <div className="sectionHeader">
+              <div className="sectionHeader split">
                 <div>
-                  <Title level={5}>User Story: создание и согласование заявки</Title>
+                  <Title level={5}>Список заявок</Title>
                   <Text type="secondary">
-                    Как менеджер, я хочу передать платеж финансисту в едином контуре, чтобы платеж был
-                    виден, проверен и после согласования попал в платежный календарь.
+                    Одна таблица показывает статус самой заявки и отдельный статус ее оплаты.
                   </Text>
                 </div>
+                <Space>
+                  <Button icon={<ReloadOutlined />}>Обновить</Button>
+                  <Button type="primary" icon={<PlusOutlined />}>
+                    Создать заявку
+                  </Button>
+                </Space>
               </div>
-              <Row gutter={12}>
-                <Col span={8}>
-                  <div className="storyPanel">
-                    <Text strong>Менеджер</Text>
-                    <p>Заполняет контрагента, сумму, дату платежа, основание, комментарий и несколько файлов.</p>
-                    <Tag icon={<SendOutlined />} color="processing">
-                      Статус после отправки: На согласовании
-                    </Tag>
-                  </div>
-                </Col>
-                <Col span={8}>
-                  <div className="storyPanel">
-                    <Text strong>СУП</Text>
-                    <p>Проверяет обязательные поля, создает запись, уведомляет финансового менеджера.</p>
-                    <Tag icon={<SyncOutlined />} color="default">
-                      Источник контрагента: Bitrix
-                    </Tag>
-                  </div>
-                </Col>
-                <Col span={8}>
-                  <div className="storyPanel">
-                    <Text strong>Финансист</Text>
-                  <p>Согласует, меняет дату платежа, отклоняет или возвращает заявку на доработку.</p>
-                    <Tag icon={<CheckCircleOutlined />} color="success">
-                      Решение фиксируется в истории
-                    </Tag>
-                  </div>
-                </Col>
-              </Row>
-            </section>
 
-            <section className="workSection">
-              <div className="sectionHeader">
-                <div>
-                  <Title level={5}>Блок-схема сценария</Title>
-                  <Text type="secondary">Основной поток и развилки решения финансиста.</Text>
-                </div>
+              <div className="filterGrid">
+                <Input
+                  prefix={<SearchOutlined />}
+                  placeholder="ID, контрагент, ИНН"
+                  value={searchValue}
+                  onChange={(event) => setSearchValue(event.target.value)}
+                />
+                <Select
+                  value={requestStatusFilter}
+                  onChange={setRequestStatusFilter}
+                  options={requestStatusOptions.map((value) => ({ value, label: `Статус заявки: ${value}` }))}
+                />
+                <Select
+                  value={paymentStatusFilter}
+                  onChange={setPaymentStatusFilter}
+                  options={paymentStatusOptions.map((value) => ({ value, label: `Статус оплаты: ${value}` }))}
+                />
+                <Select
+                  value={roleFilter}
+                  onChange={setRoleFilter}
+                  options={roleOptions.map((value) => ({ value, label: `Роль: ${value}` }))}
+                />
+                <Select
+                  value={currencyFilter}
+                  onChange={setCurrencyFilter}
+                  options={currencyOptions.map((value) => ({ value, label: `Валюта: ${value}` }))}
+                />
+                <DatePicker className="fullWidth" placeholder="Дата платежа" />
               </div>
-              <div className="flow">
-                {flowSteps.map((step, index) => (
-                  <div className="flowItem" key={step.title}>
-                    <div className="flowCard">
-                      <Text strong>{step.title}</Text>
-                      <span>{step.text}</span>
-                    </div>
-                    {index < flowSteps.length - 1 && <div className="flowArrow">→</div>}
-                  </div>
-                ))}
-              </div>
-              <div className="decisionGrid">
-                <div className="decision success">Одобрить → календарь по актуальной дате</div>
-                <div className="decision danger">Отклонить → статус “Отклонена”, комментарий обязателен</div>
-                <div className="decision warning">На доработку → тот же ID, дата может быть изменена</div>
-                <div className="decision paid">Оплачено → финальный статус счета</div>
-              </div>
-            </section>
 
-            <section className="workSection">
-              <div className="sectionHeader split">
-                <div>
-                  <Title level={5}>Форма заявки менеджера</Title>
-                  <Text type="secondary">Поля, без которых заявка не уходит финансисту.</Text>
-                </div>
-                <Button type="primary" icon={<SendOutlined />}>
-                  Отправить на согласование
-                </Button>
-              </div>
-              <Form
-                layout="vertical"
-                className="paymentForm"
-                initialValues={{
-                  manager: "Анна Петрова",
-                  counterparty: "ООО Север Логистик",
-                  amount: 1284500,
-                  paymentType: "Накладные расходы",
-                  basis: "Счет N 184/05 за международную перевозку оборудования",
-                  comment: "Просьба согласовать оплату до пятницы, чтобы не сдвинуть дату отгрузки.",
-                }}
-              >
-                <Row gutter={12}>
-                  <Col span={4}>
-                    <Form.Item label="Менеджер" name="manager" required>
-                      <Input disabled />
-                    </Form.Item>
-                  </Col>
-                  <Col span={6}>
-                    <Form.Item label="Контрагент из Bitrix" name="counterparty" required>
-                      <Select showSearch options={counterparties.map((value) => ({ value, label: value }))} />
-                    </Form.Item>
-                  </Col>
-                  <Col span={4}>
-                    <Form.Item label="Сумма" name="amount" required>
-                      <InputNumber min={0.01} precision={2} className="fullWidth" />
-                    </Form.Item>
-                  </Col>
-                  <Col span={3}>
-                    <Form.Item label="Валюта" name="currency" initialValue="RUB" required>
-                      <Select
-                        options={["RUB", "USD", "EUR", "CNY"].map((value) => ({ value, label: value }))}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col span={4}>
-                    <Form.Item label="Дата платежа" name="date" required>
-                      <DatePicker className="fullWidth" placeholder="Выберите дату" />
-                    </Form.Item>
-                  </Col>
-                  <Col span={3}>
-                    <Form.Item label="Тип платежа" name="paymentType" required>
-                      <Select options={[{ value: "Накладные расходы", label: "Накладные расходы" }]} />
-                    </Form.Item>
-                  </Col>
-                </Row>
-                <Row gutter={12}>
-                  <Col span={9}>
-                    <Form.Item label="Основание" name="basis" required>
-                      <Input />
-                    </Form.Item>
-                  </Col>
-                  <Col span={9}>
-                    <Form.Item label="Комментарий" name="comment" required>
-                      <Input />
-                    </Form.Item>
-                  </Col>
-                  <Col span={6}>
-                    <Form.Item label="Файлы" required>
-                      <Upload beforeUpload={() => false} multiple defaultFileList={[
-                        { uid: "1", name: "invoice_184_05.pdf", status: "done" },
-                        { uid: "2", name: "contract_dp_14_26.pdf", status: "done" },
-                      ]}>
-                        <Button icon={<FileTextOutlined />}>invoice_184_05.pdf</Button>
-                      </Upload>
-                    </Form.Item>
-                  </Col>
-                </Row>
-              </Form>
-            </section>
-
-            <section className="workSection">
-              <div className="sectionHeader split">
-                <div>
-                  <Title level={5}>Повторная отправка после доработки</Title>
-                  <Text type="secondary">
-                    Менеджер исправляет заявку в том же ID, может изменить дату платежа и приложить новые файлы.
-                  </Text>
-                </div>
-                <Button icon={<SyncOutlined />}>Повторно отправить</Button>
-              </div>
-              <Row gutter={12}>
-                <Col span={5}>
-                  <Input value="PAY-2026-0511-014" disabled />
-                </Col>
-                <Col span={5}>
-                  <DatePicker className="fullWidth" placeholder="Новая дата платежа" />
-                </Col>
-                <Col span={9}>
-                  <Input value="Добавлен акт сверки, дата платежа изменена по замечанию финансиста" />
-                </Col>
-                <Col span={5}>
-                  <Upload beforeUpload={() => false} multiple>
-                    <Button icon={<FileTextOutlined />}>Добавить файлы</Button>
-                  </Upload>
-                </Col>
-              </Row>
-            </section>
-
-            <section className="workSection">
-              <div className="sectionHeader split">
-                <div>
-                  <Title level={5}>Очередь финансиста</Title>
-                  <Text type="secondary">Финансист видит заявки, открывает карточку и принимает решение.</Text>
-                </div>
-                <Space.Compact>
-                  <Input prefix={<SearchOutlined />} placeholder="ID, контрагент, ИНН" className="searchInput" />
-                  <Select
-                    value={statusFilter}
-                    onChange={setStatusFilter}
-                    options={["Все", "На согласовании", "Одобрена", "Оплачено", "Отклонена", "На доработке"].map((value) => ({
-                      value,
-                      label: value,
-                    }))}
-                  />
-                </Space.Compact>
-              </div>
               <Table
                 size="small"
                 rowKey="id"
                 dataSource={filteredRows}
                 pagination={false}
-                scroll={{ x: 1420 }}
-                columns={columns}
+                scroll={{ x: 1700 }}
+                columns={requestColumns}
                 rowClassName={(row) => (row.id === selected?.id ? "selectedRow" : "")}
                 onRow={(row) => ({
                   tabIndex: 0,
@@ -472,14 +406,208 @@ export function App() {
               />
             </section>
 
+            <Row gutter={12}>
+              <Col xs={24} xl={12}>
+                <section className="workSection equalHeight">
+                  <div className="sectionHeader split">
+                    <div>
+                      <Title level={5}>Создание заявки</Title>
+                      <Text type="secondary">
+                        Создать заявку может любой авторизованный пользователь: менеджер, логист, бухгалтер или финансист.
+                      </Text>
+                    </div>
+                    <Space>
+                      <Button icon={<SaveOutlined />}>Сохранить черновик</Button>
+                      <Button type="primary" icon={<SendOutlined />}>
+                        Отправить
+                      </Button>
+                    </Space>
+                  </div>
+                  <Form
+                    layout="vertical"
+                    className="paymentForm"
+                    initialValues={{
+                      creatorRole: "Менеджер",
+                      creator: "Анна Петрова",
+                      counterparty: "ООО Север Логистик",
+                      amount: 1284500,
+                      currency: "RUB",
+                      paymentType: "Накладные расходы",
+                      basis: "Счет N 184/05 за перевозку оборудования",
+                      comment: "Оплата нужна до конца недели, чтобы не сдвинуть отгрузку.",
+                    }}
+                  >
+                    <Row gutter={12}>
+                      <Col span={7}>
+                        <Form.Item label="Роль инициатора" name="creatorRole" required>
+                          <Select options={roleOptions.filter((item) => item !== "Все").map((value) => ({ value, label: value }))} />
+                        </Form.Item>
+                      </Col>
+                      <Col span={7}>
+                        <Form.Item label="Инициатор" name="creator" required>
+                          <Input />
+                        </Form.Item>
+                      </Col>
+                      <Col span={10}>
+                        <Form.Item label="Контрагент из Bitrix" name="counterparty" required>
+                          <Select showSearch options={counterparties.map((value) => ({ value, label: value }))} />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                    <Row gutter={12}>
+                      <Col span={7}>
+                        <Form.Item label="Сумма заявки" name="amount" required>
+                          <InputNumber min={0.01} precision={2} className="fullWidth" />
+                        </Form.Item>
+                      </Col>
+                      <Col span={5}>
+                        <Form.Item label="Валюта заявки" name="currency" required>
+                          <Select options={currencyOptions.filter((item) => item !== "Все").map((value) => ({ value, label: value }))} />
+                        </Form.Item>
+                      </Col>
+                      <Col span={6}>
+                        <Form.Item label="Дата платежа" name="date" required>
+                          <DatePicker className="fullWidth" placeholder="Выберите дату" />
+                        </Form.Item>
+                      </Col>
+                      <Col span={6}>
+                        <Form.Item label="Тип платежа" name="paymentType" required>
+                          <Select options={[{ value: "Накладные расходы", label: "Накладные расходы" }]} />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                    <Form.Item label="Основание" name="basis" required>
+                      <Input />
+                    </Form.Item>
+                    <Form.Item label="Комментарий" name="comment" required>
+                      <Input />
+                    </Form.Item>
+                    <Form.Item label="Файлы (необязательно)">
+                      <Upload
+                        beforeUpload={() => false}
+                        multiple
+                        defaultFileList={[{ uid: "1", name: "invoice_184_05.pdf", status: "done" }]}
+                      >
+                        <Button icon={<FileTextOutlined />}>Прикрепить файлы</Button>
+                      </Upload>
+                    </Form.Item>
+                    <Alert
+                      showIcon
+                      type="info"
+                      message="При сохранении без отправки заявка получает статус Черновик. После отправки статус заявки становится На согласовании, а статус оплаты пока не меняется."
+                    />
+                  </Form>
+                </section>
+              </Col>
+
+              <Col xs={24} xl={12}>
+                <section className="workSection equalHeight">
+                  <div className="sectionHeader split">
+                    <div>
+                      <Title level={5}>Ручной платеж финансиста</Title>
+                      <Text type="secondary">
+                        Сейчас финансист создает платеж вручную и прикрепляет его к заявке. Позже платеж придет из интеграции.
+                      </Text>
+                    </div>
+                    <Button type="primary" icon={<LinkOutlined />} onClick={() => setAttachOpen(true)}>
+                      Прикрепить платеж
+                    </Button>
+                  </div>
+                  <Form
+                    layout="vertical"
+                    className="paymentForm"
+                    initialValues={{
+                      requestId: "PAY-2026-0512-002",
+                      paymentId: "PMT-2026-0009",
+                      amount: 340000,
+                      currency: "USD",
+                      status: "Запланирован",
+                    }}
+                  >
+                    <Row gutter={12}>
+                      <Col span={8}>
+                        <Form.Item label="Заявка" name="requestId" required>
+                          <Select options={requests.filter((item) => item.requestStatus === "Одобрена").map((item) => ({ value: item.id, label: item.id }))} />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item label="ID платежа" name="paymentId" required>
+                          <Input />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item label="Статус оплаты" name="status" required>
+                          <Select options={paymentStatusOptions.filter((item) => item !== "Все").map((value) => ({ value, label: value }))} />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                    <Row gutter={12}>
+                      <Col span={8}>
+                        <Form.Item label="Сумма платежа" name="amount" required>
+                          <InputNumber min={0.01} precision={2} className="fullWidth" />
+                        </Form.Item>
+                      </Col>
+                      <Col span={5}>
+                        <Form.Item label="Валюта платежа" name="currency" required>
+                          <Select options={currencyOptions.filter((item) => item !== "Все").map((value) => ({ value, label: value }))} />
+                        </Form.Item>
+                      </Col>
+                      <Col span={6}>
+                        <Form.Item label="Плановая дата" name="plannedDate" required>
+                          <DatePicker className="fullWidth" />
+                        </Form.Item>
+                      </Col>
+                      <Col span={5}>
+                        <Form.Item label="Дата оплаты" name="actualDate">
+                          <DatePicker className="fullWidth" />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                    <Alert
+                      showIcon
+                      type="success"
+                      message="Если сумма платежей меньше суммы заявки, статус оплаты становится Частично оплачено. Если сумма закрыта полностью, статус оплаты становится Оплачено."
+                    />
+                  </Form>
+
+                  <Table
+                    size="small"
+                    rowKey="id"
+                    className="embeddedTable"
+                    dataSource={manualPayments}
+                    pagination={false}
+                    columns={[
+                      { title: "Платеж", dataIndex: "id", width: 130 },
+                      { title: "Заявка", dataIndex: "requestId", width: 150 },
+                      {
+                        title: "Сумма",
+                        dataIndex: "amount",
+                        width: 130,
+                        align: "right",
+                        render: (value, row) => <Text>{formatAmount(value, row.currency)}</Text>,
+                      },
+                      {
+                        title: "Статус",
+                        dataIndex: "status",
+                        width: 150,
+                        render: (value: PaymentStatus) => <Tag color={paymentStatusColor[value]}>{value}</Tag>,
+                      },
+                    ]}
+                  />
+                </section>
+              </Col>
+            </Row>
+
             <section className="workSection">
               <div className="sectionHeader split">
                 <div>
                   <Title level={5}>Платежный календарь</Title>
-                  <Text type="secondary">Формируется по одобренным заявкам и актуальной дате платежа.</Text>
+                  <Text type="secondary">
+                    Формируется по одобренным заявкам и показывает плановые, частичные и закрытые оплаты.
+                  </Text>
                 </div>
                 <Tag icon={<CalendarOutlined />} color="success">
-                  {calendarRows.length} счета в календаре
+                  {calendarRows.length} записи в календаре
                 </Tag>
               </div>
               <Table
@@ -488,28 +616,30 @@ export function App() {
                 dataSource={calendarRows}
                 pagination={false}
                 columns={[
-                  { title: "Дата платежа", dataIndex: "paymentDate", width: 150 },
+                  { title: "Дата платежа", dataIndex: "paymentDate", width: 140 },
                   { title: "Заявка", dataIndex: "id", width: 170 },
                   { title: "Контрагент", dataIndex: "counterparty", ellipsis: true },
                   {
-                    title: "Сумма",
+                    title: "Сумма заявки",
                     dataIndex: "amount",
                     width: 160,
                     align: "right",
-                    render: (value: number, row: { currency: PaymentRequest["currency"] }) => (
-                      <Text strong>{formatAmount(value, row.currency)}</Text>
-                    ),
+                    render: (value, row) => <Text strong>{formatAmount(value, row.currency)}</Text>,
                   },
                   {
-                    title: "Статус счета",
-                    dataIndex: "paymentStatus",
-                    width: 150,
-                    render: (value: string) => (
-                      <Tag color={value === "Оплачено" ? "cyan" : "success"}>{value}</Tag>
-                    ),
+                    title: "Оплачено",
+                    dataIndex: "paidAmount",
+                    width: 145,
+                    align: "right",
+                    render: (value, row) => <Text>{formatAmount(value, row.currency)}</Text>,
                   },
-                  { title: "Дата оплаты", dataIndex: "actualPaymentDate", width: 140 },
-                  { title: "Источник", dataIndex: "source", width: 190 },
+                  {
+                    title: "Статус оплаты",
+                    dataIndex: "paymentStatus",
+                    width: 160,
+                    render: (value: PaymentStatus) => <Tag color={paymentStatusColor[value]}>{value}</Tag>,
+                  },
+                  { title: "Источник платежа", dataIndex: "source", width: 190 },
                 ]}
               />
             </section>
@@ -521,17 +651,24 @@ export function App() {
         title={
           <Space>
             <span>{selected?.id}</span>
-            {selected && <Tag color={statusColor[selected.status]}>{selected.status}</Tag>}
+            {selected && <Tag color={requestStatusColor[selected.requestStatus]}>{selected.requestStatus}</Tag>}
+            {selected && <Tag color={paymentStatusColor[selected.paymentStatus]}>{selected.paymentStatus}</Tag>}
           </Space>
         }
-        width={640}
+        width={700}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         extra={
           <Space>
             <Button
-              icon={<SyncOutlined />}
-              disabled={selected?.status !== "На согласовании"}
+              icon={<EditOutlined />}
+              disabled={selected?.requestStatus !== "На доработке"}
+            >
+              Редактировать
+            </Button>
+            <Button
+              icon={<ReloadOutlined />}
+              disabled={selected?.requestStatus !== "На согласовании"}
               onClick={() => setDecisionOpen("revision")}
             >
               На доработку
@@ -539,7 +676,7 @@ export function App() {
             <Button
               danger
               icon={<CloseCircleOutlined />}
-              disabled={selected?.status !== "На согласовании"}
+              disabled={selected?.requestStatus !== "На согласовании"}
               onClick={() => setDecisionOpen("reject")}
             >
               Отклонить
@@ -547,7 +684,7 @@ export function App() {
             <Button
               type="primary"
               icon={<CheckCircleOutlined />}
-              disabled={selected?.status !== "На согласовании"}
+              disabled={selected?.requestStatus !== "На согласовании"}
               onClick={() => setDecisionOpen("approve")}
             >
               Одобрить
@@ -559,50 +696,84 @@ export function App() {
           <Space direction="vertical" size={12} className="drawerStack">
             <Alert
               showIcon
-              type={selected.status === "На согласовании" ? "info" : "success"}
+              type={selected.requestStatus === "На согласовании" ? "info" : "success"}
               message={
-                selected.status === "На согласовании"
-                  ? "Заявка ожидает решения финансового менеджера."
-                  : `Решение: ${selected.financeDecision}. ${selected.financeComment ?? ""}`
+                selected.requestStatus === "На согласовании"
+                  ? "Заявка ожидает решения финансиста."
+                  : `Статус заявки: ${selected.requestStatus}. Статус оплаты: ${selected.paymentStatus}.`
               }
             />
             <Descriptions size="small" bordered column={1}>
-              <Descriptions.Item label="Менеджер">{selected.manager}</Descriptions.Item>
+              <Descriptions.Item label="Инициатор">
+                {selected.creator}, {selected.creatorRole}
+              </Descriptions.Item>
               <Descriptions.Item label="Контрагент">
                 <Text strong>{selected.counterparty}</Text>
                 <br />
                 <Text type="secondary">ИНН {selected.inn}</Text>
               </Descriptions.Item>
-              <Descriptions.Item label="Сумма">{formatAmount(selected.amount, selected.currency)}</Descriptions.Item>
-              <Descriptions.Item label="Валюта">{selected.currency}</Descriptions.Item>
-              <Descriptions.Item label="Запрошенная дата платежа">{selected.requestedPaymentDate}</Descriptions.Item>
-              {selected.actualPaymentDate && (
-                <Descriptions.Item label="Дата фактической оплаты">{selected.actualPaymentDate}</Descriptions.Item>
+              <Descriptions.Item label="Сумма заявки">{formatAmount(selected.amount, selected.currency)}</Descriptions.Item>
+              <Descriptions.Item label="Валюта заявки">{selected.currency}</Descriptions.Item>
+              <Descriptions.Item label="Дата платежа">{selected.requestedPaymentDate}</Descriptions.Item>
+              {selected.approvedPaymentDate && (
+                <Descriptions.Item label="Дата после согласования">{selected.approvedPaymentDate}</Descriptions.Item>
               )}
+              <Descriptions.Item label="Оплачено">{formatAmount(selected.paidAmount, selected.currency)}</Descriptions.Item>
               <Descriptions.Item label="Основание">{selected.basis}</Descriptions.Item>
-              <Descriptions.Item label="Комментарий менеджера">{selected.comment}</Descriptions.Item>
+              <Descriptions.Item label="Комментарий">{selected.comment}</Descriptions.Item>
               <Descriptions.Item label="Файлы">
-                <Space size={6} wrap>
-                  {selected.fileNames.map((fileName) => (
-                    <Button key={fileName} size="small" icon={<FileTextOutlined />}>
-                      {fileName}
-                    </Button>
-                  ))}
-                </Space>
+                {selected.fileNames.length ? (
+                  <Space size={6} wrap>
+                    {selected.fileNames.map((fileName) => (
+                      <Button key={fileName} size="small" icon={<FileTextOutlined />}>
+                        {fileName}
+                      </Button>
+                    ))}
+                  </Space>
+                ) : (
+                  <Text type="secondary">Файлы не приложены</Text>
+                )}
+              </Descriptions.Item>
+              <Descriptions.Item label="Прикрепленные платежи">
+                {selected.linkedPaymentIds.length ? selected.linkedPaymentIds.join(", ") : "Нет"}
               </Descriptions.Item>
             </Descriptions>
-            {selected.status === "На доработке" && (
+
+            {selected.requestStatus === "Одобрена" && (
+              <Button type="primary" icon={<LinkOutlined />} onClick={() => setAttachOpen(true)}>
+                Создать или прикрепить платеж
+              </Button>
+            )}
+
+            {selected.requestStatus === "На доработке" && (
               <Alert
                 showIcon
                 type="warning"
-                message="Менеджер редактирует эту же заявку, может изменить дату платежа и повторно отправить ее на согласование."
+                message="После возврата на доработку инициатор редактирует заявку целиком в том же ID и повторно отправляет ее на согласование."
               />
             )}
-            {selected.status === "Оплачено" && (
-              <Alert
-                showIcon
-                type="success"
-                message="Счет оплачен. Это финальный статус первой User Story."
+
+            {selectedPayments.length > 0 && (
+              <Table
+                size="small"
+                rowKey="id"
+                dataSource={selectedPayments}
+                pagination={false}
+                columns={[
+                  { title: "Платеж", dataIndex: "id" },
+                  {
+                    title: "Сумма",
+                    dataIndex: "amount",
+                    align: "right",
+                    render: (value, row) => <Text>{formatAmount(value, row.currency)}</Text>,
+                  },
+                  {
+                    title: "Статус",
+                    dataIndex: "status",
+                    render: (value: PaymentStatus) => <Tag color={paymentStatusColor[value]}>{value}</Tag>,
+                  },
+                  { title: "Дата оплаты", dataIndex: "actualDate", render: (value) => value || "план" },
+                ]}
               />
             )}
           </Space>
@@ -623,21 +794,29 @@ export function App() {
             <Alert
               showIcon
               type="success"
-              message="После одобрения заявка получает статус “Одобрена” и попадает в платежный календарь."
+              message="После одобрения статус заявки становится Одобрена, а статус оплаты автоматически устанавливается Не оплачено."
               className="modalAlert"
             />
           )}
           {decisionOpen === "approve" && (
-            <Form.Item label="Актуальная дата платежа">
-              <DatePicker className="fullWidth" placeholder="Можно изменить дату перед согласованием" />
-            </Form.Item>
+            <Row gutter={12}>
+              <Col span={14}>
+                <Form.Item label="Актуальная дата платежа">
+                  <DatePicker className="fullWidth" placeholder="Финансист может изменить дату" />
+                </Form.Item>
+              </Col>
+              <Col span={10}>
+                <Form.Item label="Валюта заявки">
+                  <Select defaultValue={selected?.currency ?? "RUB"} options={currencyOptions.filter((item) => item !== "Все").map((value) => ({ value, label: value }))} />
+                </Form.Item>
+              </Col>
+            </Row>
           )}
-          {decisionOpen === "approve" && (
+          {decisionOpen === "revision" && (
             <Alert
               showIcon
-              type="info"
-              icon={<DollarOutlined />}
-              message="После фактической оплаты финансист сможет поставить статус счета “Оплачено”."
+              type="warning"
+              message="Инициатор сможет изменить заявку целиком в рамках того же ID и повторно отправить ее финансисту."
               className="modalAlert"
             />
           )}
@@ -649,13 +828,80 @@ export function App() {
               rows={4}
               placeholder={
                 decisionOpen === "reject"
-                  ? "Например: сумма в счете отличается от суммы заявки"
+                  ? "Например: нет основания для оплаты"
                   : decisionOpen === "revision"
-                    ? "Например: приложите подписанный счет и уточните основание"
-                    : "Например: оплата согласована на запрошенную дату"
+                    ? "Например: уточните сумму и замените счет"
+                    : "Например: оплату планируем на 18.05.2026"
               }
             />
           </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title="Создать и прикрепить платеж"
+        open={attachOpen}
+        okText="Создать и прикрепить"
+        cancelText="Отмена"
+        onCancel={() => setAttachOpen(false)}
+        onOk={attachPaymentAction}
+      >
+        <Form
+          layout="vertical"
+          initialValues={{
+            requestId: selected?.id ?? "PAY-2026-0512-002",
+            amount: selected?.amount ?? 340000,
+            currency: selected?.currency ?? "RUB",
+            status: selected?.paymentStatus === "Не оплачено" ? "Запланирован" : selected?.paymentStatus,
+          }}
+        >
+          <Alert
+            showIcon
+            type="info"
+            message="Платеж создается вручную в СУП и связывается с заявкой. На следующем этапе вместо ручного ввода будет подключение к 1С или банковской выгрузке."
+            className="modalAlert"
+          />
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item label="Заявка" name="requestId" required>
+                <Input disabled />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item label="ID платежа" name="paymentId" required>
+                <Input placeholder="PMT-2026-0009" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={12}>
+            <Col span={10}>
+              <Form.Item label="Сумма платежа" name="amount" required>
+                <InputNumber min={0.01} precision={2} className="fullWidth" />
+              </Form.Item>
+            </Col>
+            <Col span={6}>
+              <Form.Item label="Валюта платежа" name="currency" required>
+                <Select options={currencyOptions.filter((item) => item !== "Все").map((value) => ({ value, label: value }))} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item label="Статус оплаты" name="status" required>
+                <Select options={paymentStatusOptions.filter((item) => item !== "Все").map((value) => ({ value, label: value }))} />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item label="Плановая дата" name="plannedDate" required>
+                <DatePicker className="fullWidth" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item label="Дата фактической оплаты" name="actualDate">
+                <DatePicker className="fullWidth" />
+              </Form.Item>
+            </Col>
+          </Row>
         </Form>
       </Modal>
     </ConfigProvider>

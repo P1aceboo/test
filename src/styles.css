@@ -74,6 +74,10 @@ body {
   margin-bottom: 12px;
 }
 
+.equalHeight {
+  height: calc(100% - 12px);
+}
+
 .sectionHeader {
   margin-bottom: 12px;
 }
@@ -83,6 +87,13 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.filterGrid {
+  margin-bottom: 12px;
+  display: grid;
+  grid-template-columns: minmax(220px, 1.5fr) repeat(5, minmax(150px, 1fr));
+  gap: 8px;
 }
 
 .storyPanel {
@@ -176,6 +187,10 @@ body {
   margin-bottom: 10px;
 }
 
+.embeddedTable {
+  margin-top: 12px;
+}
+
 .fullWidth,
 .drawerStack {
   width: 100%;
@@ -222,7 +237,8 @@ body {
   }
 
   .flow,
-  .decisionGrid {
+  .decisionGrid,
+  .filterGrid {
     grid-template-columns: 1fr;
   }
 
