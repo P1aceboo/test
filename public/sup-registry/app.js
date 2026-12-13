@@ -18,7 +18,7 @@ const cash=(n,c='RUB')=>new Intl.NumberFormat('ru-RU',{style:'currency',currency
 const fmt=d=>d?d.split('-').reverse().join('.'):'—', E=v=>String(v??'').replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c]));
 const flat=()=>db.regs.filter(g=>!g.withdrawn).flatMap(g=>g.rows), paid=id=>rnd(flat().filter(x=>x.rid===id).reduce((s,x)=>s+(x.paid||0),0));
 const spent=id=>rnd(db.lines.filter(l=>l.rid===id).reduce((s,l)=>s+l.amount,0));
-// Один и тот же счёт может встретиться в разных версиях реестра и в разных заявках.
+// Один и тот же счёт может встретиться в разных реестрах и в разных заявках.
 function invoiceKeys(r) {
  const keys=['request:'+r.id];
  if(r.sourceAccountId||r.internal)keys.push('account:'+(r.sourceAccountId||r.internal));
@@ -73,6 +73,15 @@ function verifyInvoices(requests){
 }
 function exportConflict(g){
  try{
+  const ids=new Set();
+  const replaced=new Set((g.history||[]).flatMap(h=>h.before.map(o=>o.id)));
+  for(const [,items] of orders(g)){
+   const id=items[0].exportId;
+   if(!id||replaced.has(id)||ids.has(id)||items.some(x=>x.exportId!==id)||
+    db.regs.some(other=>other!==g&&!other.withdrawn&&other.rows.some(x=>x.exportId===id)))
+    return 'Поручение заменено или ID повторяется. Проверьте состав реестра.';
+   ids.add(id);
+  }
   verifyInvoices(g.rows.filter(x=>x.rid).map(x=>by(x.rid)));
   for(const x of g.rows){
    if(!x.rid)continue;
@@ -102,11 +111,11 @@ function canTransfer(l){
  return !l.reg&&operation(l)!=='Резерв'&&(!l.rid||!blockReason(by(l.rid)));
 }
 function sendOrder(g){
- if(g.withdrawn||g.sent||g.rows.some(x=>x.paid||x.final||x.cur!=='RUB'||!x.account))throw Error('Реестр недоступен для отправки.');
+ if(reg(g.id)!==g||g.withdrawn||g.sent||g.rows.some(x=>x.paid||x.final||x.cur!=='RUB'||!x.account))throw Error('Реестр недоступен для отправки.');
  const conflict=exportConflict(g);
  if(conflict)throw Error(conflict);
  for(const [name,items] of orders(g)){
-  const exportId=items[0].exportId||uid();
+  const exportId=items[0].exportId;
   for(const x of items){
    x.exportId=exportId;
    audit(by(x.rid),g.id+' · '+name+' создано в 1С · демо');
@@ -352,7 +361,7 @@ function render(){
  const p=route()==='plan',regs=route()==='registers';
  nav.innerHTML='<a href="#requests" class="'+(!regs?'active':'')+'">Заявки на оплату</a><a href="#registers" class="'+(regs?'active':'')+'">Реестры на оплату</a>';
  if(route().startsWith('deal/')){view.innerHTML=dealPage();return}
- view.innerHTML='<div class="top"><h1>'+(regs?'Реестры на оплату':'Заявки на оплату')+'</h1><div class="actions">'+(regs?btn('Реестр счетов','plan'):p?btn('Скачать реестр счетов','export')+btn('Параметры дня','balance'):btn('Создать заявку','create','','primary'))+'</div></div>'+(regs?'<section class="panel">'+registers()+'</section>':'<div class="bar"><div class="switch">'+btn('Входящие','requests','',p?'':'on')+btn('Реестр счетов','plan','',p?'on':'')+'</div>'+(p?'<label>Дата плана <input id="day" type="date" value="'+date+'"></label>':'')+'</div>'+(p?metrics():'')+'<section class="panel"><div class="bar"><h2>'+(p?'Счета на '+fmt(date):'Входящие заявки')+'</h2><div class="actions">'+(p?btn(showCurrencies?'Свернуть валюты':'Валютные колонки','columns')+btn('Добавить расход','extra')+btn('Подготовить реестр'+(sel.size?' ('+sel.size+')':''),'prepare','','primary'):btn('Согласовать выбранные','approve')+btn('Добавить в план','add','','primary'))+'</div></div>'+filterBar(p)+(p?planTable():incoming())+'</section>');
+ view.innerHTML='<div class="top"><h1>'+(regs?'Реестры на оплату':'Заявки на оплату')+'</h1><div class="actions">'+(regs?btn('Реестр счетов','plan'):p?btn('Скачать реестр счетов','export')+btn('Параметры дня','balance'):btn('Создать заявку','create','','primary'))+'</div></div>'+(regs?'<section class="panel">'+registers()+'</section>':'<div class="bar"><div class="switch">'+btn('Входящие','requests','',p?'':'on')+btn('Реестр счетов','plan','',p?'on':'')+'</div>'+(p?'<label>Дата плана <input id="day" type="date" value="'+date+'"></label>':'')+'</div>'+(p?metrics():'')+'<section class="panel"><div class="bar"><h2>'+(p?'Счета на '+fmt(date):'Входящие заявки')+'</h2><div class="actions">'+(p?btn(showCurrencies?'Свернуть валюты':'Валютные колонки','columns')+btn('Добавить расход','extra')+btn('Подготовить реестр'+(sel.size?' ('+sel.size+')':''),'prepare','','primary'):btn('Согласовать выбранные','approve')+btn('Добавить в план','add','','primary'))+'</div></div>'+(p?appendExample():'')+filterBar(p)+(p?planTable():incoming())+'</section>');
 }
 const num=(t,k,n,max)=>field(t,k,n,'number','required min="0.01" step="0.01" '+(max!==undefined?'max="'+max+'"':''));
 const zero=(t,k,n)=>field(t,k,n,'number','required min="0" step="0.01"');
@@ -426,6 +435,60 @@ function add(ids){
  if(rs.length===1)return editLine(null,rs[0]);
  modal('Добавить заявки в план','<p>'+rs.map(r=>E(r.id)+' · '+cash(available(r),r.cur)).join('<br>')+'</p>'+field('Дата плана','date',date,'date','required'),'Добавить',v=>{date=v.date;for(const r of rs){db.lines.push({id:uid(),rid:r.id,date,amount:available(r),rate:r.rate,owner:r.owner,act:r.act,actDate:r.actDate,note:r.note||'',fee:0});audit(r,'Включена в план на '+fmt(date))}sel.clear();go('plan')});
 }
+function preparedRow({r,l,bank,amount},payer){
+ return {...clone(l),lid:l.id,planAmount:l.amount,amount,bank:bank&&clone(bank),account:bank?.settlementAccount,payer,
+  contract:r.contract,company:r.company,cur:r.cur,invoice:r.invoice,internal:r.internal,deal:r.deal,dealId:r.dealId,
+  docDate:r.docDate,due:r.due,comment:r.comment,urgencyLabel:l.rid?urgencyOf(r):'',
+  documentNames:requestDocs(r).map(f=>f.name),paid:0,payments:[]};
+}
+function reserveRow(item,g,name,id){
+ const {l,r,bank,amount,row}=item;
+ l.planAmount=l.amount;
+ l.amount=amount;
+ l.reg=g.id;
+ setBank(r,bank);
+ Object.assign(row,{reg:g.id,order:name,exportId:id});
+ g.rows.push(row);
+ audit(by(l.rid),'Передана в '+g.id+' · '+name+' · '+cash(amount,r.cur));
+}
+function freshRegister(){
+ let id='РП-'+String(db.regs.length+1).padStart(3,'0');
+ db.nextRegister??=100;
+ while(reg(id))id='РП-'+String(++db.nextRegister);
+ return {id,date,rows:[]};
+}
+function nextOrderName(g,offset=0){
+ const names=new Set(orders(g).map(([name])=>name));
+ for(const h of g.history||[])for(const o of [...h.before,...h.after])names.add(o.name);
+ for(let i=1;;i++){
+  const name='ПП '+g.id+'-'+i;
+  if(!names.has(name)&&offset--===0)return name;
+ }
+}
+function targetOrders(){
+ const result=[];
+ for(const g of db.regs){
+  if(g.date!==date||registerLock(g))continue;
+  for(const [name,items] of orders(g)){
+   const id=items[0].exportId;
+   if(id&&items.every(x=>x.exportId===id))result.push({g,name,items,id});
+  }
+ }
+ return result;
+}
+function appendToOrder(target,items){
+ const {g,name,items:old}=target;
+ const before=orderSnapshot([[name,old]]);
+ const replacement=nextOrderName(g),id=uid();
+ for(const x of old){
+  x.exportId=id;
+  x.order=replacement;
+  audit(by(x.rid),g.id+' · '+name+' → '+replacement+' · добавлены счета '+items.map(a=>a.r.invoice).join(', '));
+ }
+ for(const a of items)reserveRow(a,g,replacement,id);
+ const after=orderSnapshot([[replacement,[...old,...items.map(a=>a.row)]]]);
+ logOrders(g,'Добавление к существующему ПП',before,after,'Из плана · '+items.map(a=>a.r.invoice).join(', '));
+}
 function prepare(){
  const rows=lines().filter(l=>sel.has(l.id)&&canTransfer(l));
  if(!rows.length)return notify('Выберите строки плана для передачи');
@@ -433,92 +496,130 @@ function prepare(){
   const r=model(l);
   return '<section class="paymentLine"><div class="fields"><label><span><input type="checkbox" name="use'+i+'" checked> '+E(r.company)+'</span><small>'+E(l.rid||l.title)+' · '+E(r.invoice)+' · '+dealLink(r)+'</small><small>В плане '+cash(l.amount,r.cur)+'</small></label>'+
     num('К оплате, '+r.cur,'a'+i,l.amount,l.amount)+'</div>'+
-    (r.id?'<p>'+docButton(r)+' · '+E(r.contract||'Без договора')+'</p>'+bankSelect(r,'bank'+i):'')+'</section>';
+    (r.id?'<p>'+docButton(r)+' · '+E(r.contract||'Без договора')+'</p>'+bankSelect(r,'bank'+i):'')+'<div id="target'+i+'"></div></section>';
  }).join('');
  const payer=pick('Плательщик и счёт списания','payer',['ЛТГФ · 0112','ЛТГФ · 0374'],'ЛТГФ · 0112');
  const combine=rows.length>1?'<p><label><input type="checkbox" name="combine"> Объединить выбранные счета в одно ПП для 1С</label></p><small id="combineReason"></small>':'';
  function selected(v){
+  const targets=targetOrders();
   return rows.flatMap((l,i)=>{
    if(!v['use'+i])return [];
-   const r=model(l);
-   return [{l,r,amount:+v['a'+i],bank:bankOf(r,v['bank'+i]),cur:r.cur}];
+   const r=model(l),a={i,l,r,amount:+v['a'+i],bank:bankOf(r,v['bank'+i]),cur:r.cur};
+   a.row=preparedRow(a,v.payer);
+   a.options=targets.filter(t=>!mergeIssue([...t.items,a.row]));
+   a.choice=v['dest'+i];
+   a.target=a.options.find(t=>t.id===a.choice);
+   return [a];
   });
  }
- function compatible(items){
-  return !mergeIssue(items.map(({r,l,bank})=>({...l,rid:r.id,company:r.company,cur:r.cur,
-   contract:r.contract,bank,account:bank?.settlementAccount,urgencyLabel:urgencyOf(r)})));
+ function destinations(chosen){
+  const additions=new Map(),fresh=[];
+  for(const a of chosen){
+   if(!a.target){fresh.push(a);continue}
+   if(!additions.has(a.target))additions.set(a.target,[]);
+   additions.get(a.target).push(a);
+  }
+  return {additions,fresh};
  }
- modal('Подготовить реестр на оплату','<p>Дата оплаты · '+fmt(date)+'</p>'+payer+fields+combine+'<p id="previewTotal"></p>','Передать бухгалтерии',v=>{
+ modal('Подготовить реестр на оплату','<p>Дата оплаты · '+fmt(date)+'</p>'+payer+fields+combine+'<div id="previewTotal" aria-live="polite"></div>','Передать бухгалтерии',v=>{
   const chosen=selected(v);
   if(!chosen.length)throw Error('Выберите хотя бы одну строку.');
   verifyInvoices(chosen.filter(x=>x.r.id).map(x=>x.r));
-  for(const {r,l,bank,amount} of chosen){
-   if(r.id&&blockReason(r))throw Error(blockReason(r));
+  for(const {r,l,bank,amount,choice,options,target} of chosen){
+   if(line(l.id)!==l||!canTransfer(l)||l.date!==date)throw Error('Строка недоступна для передачи. Проверьте план.');
    if(r.id&&amount>debt(r))throw Error('Изменился остаток по '+r.id);
-   if(l.reg||!(amount>0&&amount<=l.amount))throw Error('Проверьте доступную сумму.');
+   if(!(amount>0&&amount<=l.amount))throw Error('Проверьте доступную сумму.');
    if(!r.id)continue;
    if(!['Одобрена','Из сделки'].includes(r.status)||!r.invoice?.trim()||!r.company.trim())
     throw Error('Проверьте согласование и реквизиты '+r.id);
    if(!bank)throw Error('Выберите счёт получателя для '+r.id+' в '+r.cur+'.');
+   if(!target&&((options.length&&!choice)||(choice&&choice!=='new')))throw Error('Проверьте выбор ПП для '+r.invoice+'.');
   }
-  if(v.combine&&!compatible(chosen))throw Error('У выбранных счетов различаются реквизиты.');
-  const previous=db.regs.find(old=>old.withdrawn&&chosen.every(({l})=>old.rows.some(o=>o.lid===l.id)));
-  const version=previous?previous.version+1:1;
-  let id=previous?previous.id.split(' / ')[0]+' / v'+version:'РП-'+String(db.regs.length+1).padStart(3,'0');
-  db.nextRegister??=100;
-  while(reg(id))id='РП-'+String(++db.nextRegister);
-  const g={id,version,date,rows:[]};
-  const commonId=v.combine?uid():null;
-  for(const {l,r,bank,amount} of chosen){
-   l.planAmount=l.amount;
-   l.amount=amount;
-   l.reg=id;
-   setBank(r,bank);
-   g.rows.push({...clone(l),lid:l.id,exportId:commonId||uid(),order:v.combine?'ПП '+id+'-1':undefined,
-    bank:bank&&clone(bank),account:bank?.settlementAccount,payer:v.payer,contract:r.contract,
-    company:r.company,cur:r.cur,invoice:r.invoice,internal:r.internal,deal:r.deal,dealId:r.dealId,
-    docDate:r.docDate,due:r.due,comment:r.comment,urgencyLabel:l.rid?urgencyOf(r):'',
-    documentNames:requestDocs(r).map(f=>f.name),paid:0,payments:[]});
-   audit(by(l.rid),'Передана в '+id+' · '+cash(amount,r.cur));
+  const {additions,fresh}=destinations(chosen);
+  if(v.combine&&(fresh.some(a=>a.choice==='new')||mergeIssue(fresh.map(a=>a.row))))throw Error('Проверьте состав нового ПП.');
+  const changed=new Set();
+  for(const [t,items] of additions){
+   appendToOrder(t,items);
+   changed.add(t.g);
   }
-  logOrders(g,'Передан бухгалтерии',[],orderSnapshot(orders(g)));
-  db.regs.unshift(g);
+  let created;
+  if(fresh.length){
+   created=freshRegister();
+   const commonId=v.combine?uid():null;
+   fresh.forEach((a,i)=>reserveRow(a,created,'ПП '+created.id+'-'+(v.combine?1:i+1),commonId||uid()));
+   const choices=fresh.filter(a=>a.options.length).map(a=>a.r.invoice);
+   logOrders(created,'Передан бухгалтерии',[],orderSnapshot(orders(created)),
+    choices.length?'Выбрано отдельное ПП для '+choices.join(', '):'');
+   db.regs.unshift(created);
+   changed.add(created);
+  }
+  for(const g of changed){
+   const conflict=exportConflict(g);
+   if(conflict)throw Error(conflict);
+  }
+  const focus=created||[...changed][0];
+  const result=additions.size?'Изменения сохранены в '+[...new Set([...additions.keys()].map(t=>t.g.id))].join(', ')+
+   (created?'. Создан '+created.id+'.':'. Новый реестр не создавался.')+' Скачайте актуальный XLSX.':'';
   sel.clear();
   go('registers');
-  return ()=>openReg(g);
+  return ()=>openReg(focus,result);
  });
  const form=dialog.querySelector('form');
  function update(){
-  const chosen=selected(Object.fromEntries(new FormData(form)));
-  const remainder=chosen.filter(x=>x.amount<x.l.amount).map(x=>({...x,amount:rnd(x.l.amount-x.amount)}));
-  const summary=form.querySelector('#previewTotal');
-  summary.textContent='К передаче · '+(totals(chosen)||'—');
-  if(remainder.length)summary.innerHTML+='<small>Остаток '+totals(remainder)+' станет доступен после завершения ПП. До отправки можно отозвать реестр.</small>';
-  const box=form.elements.combine;
-  if(box){
-   box.disabled=!compatible(chosen);
-   if(box.disabled)box.checked=false;
-   summary.innerHTML+='<small>'+(box.checked?'Одно ПП вместо '+chosen.length+' · '+E(chosen[0].r.company):'Платёжных поручений · '+chosen.length)+'</small>';
-   form.querySelector('#combineReason').textContent=box.disabled?'Для объединения выберите рублёвые счета одного контрагента с одинаковыми банковскими реквизитами, договором, срочностью и типом операции.':'';
-  }
   rows.forEach((l,i)=>{
-   form.elements['a'+i].disabled=!form.elements['use'+i].checked;
-   if(form.elements['bank'+i])form.elements['bank'+i].disabled=!form.elements['use'+i].checked;
+   const disabled=!form.elements['use'+i].checked;
+   form.elements['a'+i].disabled=disabled;
+   if(form.elements['bank'+i])form.elements['bank'+i].disabled=disabled;
   });
+  const chosen=selected(Object.fromEntries(new FormData(form)));
+  rows.forEach((l,i)=>{
+   const a=chosen.find(x=>x.i===i),place=form.querySelector('#target'+i);
+   const key=a?.options.map(t=>t.id).join('|')||'';
+   if(place.dataset.key===key)return;
+   if(a){a.choice=undefined;a.target=undefined}
+   place.dataset.key=key;
+   place.innerHTML=key?'<fieldset class="ppChoice"><legend>Найдено подходящее ПП, ещё не отправленное в 1С</legend>'+
+    a.options.map(t=>'<label><input type="radio" required name="dest'+i+'" value="'+E(t.id)+'"><span>Добавить к существующему ПП'+
+     '<small>'+E(t.g.id)+' · '+E(t.name)+' · '+totals(t.items)+' · '+E(t.items.map(x=>x.invoice).join(', '))+'</small></span></label>').join('')+
+    '<label><input type="radio" required name="dest'+i+'" value="new">Создать отдельное ПП</label></fieldset>':'';
+  });
+  const {additions,fresh}=destinations(chosen);
+  const pending=chosen.some(a=>a.options.length&&!a.target&&a.choice!=='new');
+  const box=form.elements.combine;
+  const summary=form.querySelector('#previewTotal');
+  if(box){
+   const reason=fresh.some(a=>a.choice==='new')?'Для выбранного счёта будет создано отдельное ПП.':mergeIssue(fresh.map(a=>a.row));
+   box.disabled=!!reason||pending;
+   if(box.disabled)box.checked=false;
+   box.closest('p').hidden=fresh.length<2||pending;
+   form.querySelector('#combineReason').textContent=fresh.length>=2&&!pending?reason:'';
+  }
+  const remainder=chosen.filter(x=>x.amount<x.l.amount).map(x=>({...x,amount:rnd(x.l.amount-x.amount)}));
+  summary.textContent='К передаче · '+(totals(chosen)||'—');
+  if(remainder.length)summary.innerHTML+='<small>Остаток '+totals(remainder)+' станет доступен после завершения ПП.</small>';
+  for(const [t,items] of additions){
+   summary.innerHTML+='<div class="appendPreview">'+E(t.g.id)+' · '+E(t.name)+'<br>'+totals(t.items)+' + '+totals(items)+' → '+totals([...t.items,...items])+
+    '<small>Счета '+E([...t.items,...items.map(a=>a.row)].map(x=>x.invoice).join(', '))+' · одно ПП. Прежнее ПП останется в истории.</small></div>';
+  }
+  if(pending)summary.innerHTML+='<small>Выберите, куда включить каждый счёт.</small>';
+  else if(fresh.length)summary.innerHTML+='<small>Новый реестр · '+totals(fresh)+' · ПП '+(box?.checked?1:fresh.length)+'</small>';
+  else if(additions.size)summary.innerHTML+='<small>Новый реестр не потребуется.</small>';
+  form.querySelector('button.primary').disabled=pending||!chosen.length;
  }
  form.oninput=update;
  update();
 }
 function exportRegister(g){
+ if(reg(g.id)!==g||localStorage.getItem(KEY)!==savedState)return notify('Состав изменился. Откройте реестр заново.');
  if(g.withdrawn)return notify('Реестр отозван');
  if(!g.sent&&!g.rows.some(x=>x.paid||x.final)){
   const conflict=exportConflict(g);
   if(conflict)return notify(conflict);
  }
- const headers=['Реестр','Версия','Дата оплаты','Заявка','Ответственный','Сделка №','Счёт СУП','Счёт на оплату','Контрагент','Дата документа','Оплата до','Акт','Срок получения акта','Срочность','К оплате','Валюта','Курс к RUB',...currencies.map(c=>'Расход, '+c),'Комиссия, RUB','Тип операции','Долг ЛТГФ, RUB','Комментарий логиста','Заметка финансиста','Поручение','Плательщик и счёт','Счёт получателя','Договор','Банк получателя','БИК','Корреспондентский счёт','SWIFT','Документы','ID поручения'];
+ const headers=['Реестр','Дата оплаты','Заявка','Ответственный','Сделка №','Счёт СУП','Счёт на оплату','Контрагент','Дата документа','Оплата до','Акт','Срок получения акта','Срочность','К оплате','Валюта','Курс к RUB',...currencies.map(c=>'Расход, '+c),'Комиссия, RUB','Тип операции','Долг ЛТГФ, RUB','Комментарий логиста','Заметка финансиста','Поручение','Плательщик и счёт','Счёт получателя','Договор','Банк получателя','БИК','Корреспондентский счёт','SWIFT','Документы','ID поручения'];
  const excelDate=value=>value?new Date(value+'T00:00:00'):null;
  const rows=g.rows.map(x=>[
-  g.id,g.version,excelDate(g.date),x.rid,x.owner,x.deal,x.internal,x.invoice,x.company,
+  g.id,excelDate(g.date),x.rid,x.owner,x.deal,x.internal,x.invoice,x.company,
   excelDate(x.docDate),excelDate(x.due),x.act,excelDate(x.actDate),x.urgencyLabel,
   x.amount,x.cur,x.rate,...currencies.map(c=>c==='RUB'?base(x):c===x.cur?x.amount:null),
   x.fee||0,operation(x),operation(x)==='ЛТТК'?cost(x):null,x.comment,x.note,orderName(g,x),x.payer,x.account,x.contract,x.bank?.bankName,x.bank?.bic,x.bank?.correspondent,x.bank?.swift,x.documentNames?.join(', '),x.exportId
@@ -528,7 +629,7 @@ function exportRegister(g){
  sheet['!cols']=headers.map(h=>({wch:Math.max(14,h.length+3)}));
  const book=XLSX.utils.book_new();
  XLSX.utils.book_append_sheet(book,sheet,'Реестр на оплату');
- XLSX.writeFile(book,'Реестр на оплату '+g.id.replaceAll(' / ','-')+' v'+g.version+' — '+fmt(g.date)+'.xlsx');
+ XLSX.writeFile(book,'Реестр на оплату '+g.id.replaceAll(' / ','-')+' — '+fmt(g.date)+'.xlsx');
 }
 function seedPaymentExamples(){
  if(db.invoiceRules)return;
@@ -540,7 +641,7 @@ function seedPaymentExamples(){
  }
  const company='Вектор Транс';
  const bank=accounts({company,cur:'RUB'})[0];
- const g={id:'РП-83',date:DAY,version:1,sent:true,rows:[]};
+ const g={id:'РП-83',date:DAY,sent:true,rows:[]};
  if(!reg(g.id)&&![4,5,6,7].some(i=>by('LT00900'+i+'PR'))){
   const exportId=uid();
   for(const [i,amount] of [60000,40000,15000,25000].entries()){
@@ -567,6 +668,38 @@ function seedPaymentExamples(){
  normalizePlans();
  db.invoiceRules=true;
 }
+function seedAppendExample(){
+ if(db.appendExample)return;
+ db.appendExample=true;
+ const company='Вектор Транс',bank=accounts({company,cur:'RUB'})[0];
+ const g={id:'РП-101',date:DAY,rows:[]};
+ const requests=[123,125].map((n,i)=>{
+  const dealId=String(119008+i),deal='LT'+dealId;
+  return {...initial().requests[0],id:'LT00900'+(8+i)+'PR',company,amount:i?70000:50000,invoice:'№ '+n,
+   internal:deal+'R1',sourceAccountId:deal+'R1',deal,dealId,contract:'Договор № 101',
+   readiness:'Факт',act:'Получен',actDate:'',bankNumber:bank.settlementAccount,status:'Из сделки'};
+ });
+ if(reg(g.id)||requests.some(r=>db.requests.some(old=>sameInvoice(r,old))))return;
+ for(const [i,r] of requests.entries()){
+  r.documents=[sampleDoc(r,'Счёт '+r.invoice,'Расходный счёт'),sampleDoc(r,'Акт по счёту '+r.invoice,'Сделка')];
+  const l={id:uid(),rid:r.id,date:DAY,amount:r.amount,owner:r.owner,rate:1,fee:0,act:r.act};
+  db.requests.push(r);
+  db.lines.push(l);
+  if(i)continue;
+  const item={l,r,bank,amount:r.amount};
+  item.row=preparedRow(item,'ЛТГФ · 0112');
+  reserveRow(item,g,'ПП 101-1',uid());
+ }
+ db.regs.push(g);
+}
+function appendExample(){
+ const g=reg('РП-101'),l=db.lines.find(x=>x.rid==='LT009009PR'&&!x.reg&&x.date===date);
+ if(!l||!g||g.date!==date||sel.size||registerLock(g)||!canTransfer(l))return '';
+ const r=by(l.rid),item={l,r,bank:bankOf(r),amount:l.amount};
+ const row=preparedRow(item,'ЛТГФ · 0112');
+ if(!orders(g).some(([,xs])=>!mergeIssue([...xs,row])))return '';
+ return '<div class="exampleHint">Вектор Транс · '+E(r.invoice)+' · '+cash(l.amount,r.cur)+' · Есть ПП в РП-101 '+btn('Открыть пример','appendExample',l.id,'link')+'</div>';
+}
 function seedOrders(){
  if(db.ordersSeeded)return;
  const examples=[
@@ -586,7 +719,7 @@ function seedOrders(){
    db.lines.push(l);
    rows.push({...l,lid:l.id,company,cur:'RUB',invoice:request.invoice,internal:request.internal,deal:request.deal,docDate:request.docDate,due:request.due,comment:request.comment,urgencyLabel:urgencyOf(request),order:'ПП '+no+'-1',account,payer:'ЛТГФ · 0112',contract:'Договор № '+(24+n-index),paid:0,payments:[]});
   }
-  db.regs.push({id,date:DAY,version:1,rows,sent:no==='81'});
+  db.regs.push({id,date:DAY,rows,sent:no==='81'});
  }
  db.ordersSeeded=true;
 }
@@ -627,7 +760,7 @@ function orderSnapshot(groups){
   parts:items.map(x=>({rid:x.rid,invoice:x.invoice||x.title,amount:x.amount,cur:x.cur}))}));
 }
 function logOrders(g,action,before,after,reason=''){
- (g.history??=[]).unshift({version:g.version,at:new Date().toISOString(),actor:'Анна Котова',action,before,after,reason});
+ (g.history??=[]).unshift({at:new Date().toISOString(),actor:'Анна Котова',action,before,after,reason});
 }
 function describeOrders(list,showId=false){
  return list.map(o=>'<div class="orderSummary"><b>'+E(o.name)+'</b> · '+E(o.company)+' · '+totals(o.parts)+
@@ -636,7 +769,7 @@ function describeOrders(list,showId=false){
 }
 function registerHistory(g){
  return '<details class="orderHistory"><summary>История изменений · '+(g.history?.length||0)+'</summary>'+
-  (g.history?.map(h=>'<details><summary>'+E(h.action)+' · v'+h.version+
+  (g.history?.map(h=>'<details><summary>'+E(h.action)+
    '<small>'+E(h.actor)+' · '+new Date(h.at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК</small></summary>'+
    (h.reason?'<p>'+E(h.reason)+'</p>':'')+(h.before.length?'<b>Было</b>'+describeOrders(h.before,true):'')+
    (h.after.length?'<b>'+(h.before.length?'Стало':'Состав ПП')+'</b>'+describeOrders(h.after,true):'')+'</details>').join('')||
@@ -653,11 +786,11 @@ function selectedOrders(g){
  return orders(g).filter(([name])=>keys.has(name));
 }
 function changeOrders(g,splitLine){
- const split=!!splitLine,version=g.version;
+ const split=!!splitLine,original=JSON.stringify(orderSnapshot(orders(g)));
  const chosen=split?orders(g).filter(([,xs])=>xs.includes(splitLine)):selectedOrders(g);
  const rows=chosen.flatMap(([,xs])=>xs);
  const validate=()=>{
-  if(reg(g.id)!==g||g.version!==version)return 'Версия изменилась. Откройте реестр заново.';
+  if(reg(g.id)!==g||JSON.stringify(orderSnapshot(orders(g)))!==original)return 'Состав изменился. Откройте реестр заново.';
   const lock=registerLock(g);
   if(lock)return lock;
   if(split)return chosen.length===1&&rows.length>1?'':'Выберите объединённое ПП.';
@@ -667,12 +800,12 @@ function changeOrders(g,splitLine){
  if(issue)return openReg(g,issue);
  const before=orderSnapshot(chosen);
  const next=(split?rows.map(x=>[x]):[rows]).map((items,i)=>({
-  name:'ПП '+g.id+' · v'+(version+1)+'-'+(i+1),id:uid(),items
+  name:nextOrderName(g,i),id:uid(),items
  }));
  const after=orderSnapshot(next.map(o=>[o.name,o.items])).map((o,i)=>({...o,id:next[i].id}));
  const action=split?'Разъединить счета':'Объединить в одно ПП';
  modal(action+' · '+g.id,btn('Назад к реестру','reg',g.id,'link')+
-  '<p>Версия '+version+' → '+(version+1)+' · '+totals(rows)+'. Суммы по счетам сохранятся.</p>'+
+  '<p>К оплате · '+totals(rows)+'. Суммы по счетам сохранятся.</p>'+
   '<div class="orderCompare"><section><b>Было · '+chosen.length+' ПП</b>'+describeOrders(before)+'</section>'+
   '<section><b>Стало · '+next.length+' ПП</b>'+describeOrders(after)+'</section></div>'+
   '<p>Прежние ПП останутся в истории. Для бухгалтерии скачайте обновлённый XLSX.</p>'+
@@ -681,14 +814,13 @@ function changeOrders(g,splitLine){
    const error=validate();
    if(error)throw Error(error);
    const event=split?'Счета разъединены':'Счета объединены';
-   g.version++;
    for(const o of next)for(const x of o.items){
-    audit(by(x.rid),g.id+' · v'+g.version+' · '+event+' · '+orderName(g,x)+' → '+o.name);
+    audit(by(x.rid),g.id+' · '+event+' · '+orderName(g,x)+' → '+o.name);
     x.order=o.name;
     x.exportId=o.id;
    }
    logOrders(g,event,before,after,v.reason.trim());
-   return ()=>openReg(g,event+' · версия '+g.version+'. Для бухгалтерии используйте новый XLSX.');
+   return ()=>openReg(g,event+'. Для бухгалтерии используйте новый XLSX.');
   });
  dialog.scrollTop=0;
 }
@@ -712,7 +844,7 @@ function openReg(g,message=''){
    table(['Заявка / сделка','Счёт поставщика','Доля в ПП','Оплачено'],items.map(x=>'<tr><td>'+(x.rid?btn(x.rid,'detail',x.rid,'link'):E(x.title))+'<small>'+dealLink(x)+' '+E(x.internal)+'</small></td><td>'+E(x.invoice||'—')+'<small>'+docButton(by(x.rid))+'</small></td><td>'+cash(x.amount,x.cur)+'</td><td>'+cash(x.paid,x.cur)+'</td></tr>').join(''))+
    notice+(g.withdrawn||conflict?'':left?'<p>'+btn('Прикрепить оплату','pay',first.lid)+' · В работе '+cash(left,first.cur)+'</p>':tag(items.every(x=>x.paid===x.amount)?'Оплачено':'ПП завершено · частичная оплата'))+paymentHistory(items);
  }).join('');
- modal(g.id+' · Реестр на оплату','<div class="bar"><span>'+fmt(g.date)+' · Версия '+g.version+' · '+totals(g.rows)+'</span><div class="actions">'+actions+'</div></div>'+
+ modal(g.id+' · Реестр на оплату','<div class="bar"><span>'+fmt(g.date)+' · '+totals(g.rows)+'</span><div class="actions">'+actions+'</div></div>'+
   (lock||message?'<p class="note">'+E(lock||message)+'</p>':'')+registerHistory(g)+toolbar+body+
   (!g.withdrawn&&!g.sent&&!g.rows.some(x=>x.paid||x.final)?btn('Отозвать для исправления','recall',g.id):''));
  dialog.scrollTop=0;
@@ -820,6 +952,7 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-action]')
  case 'preview':{const [rid,index]=id.split('|');showEvidence(by(rid),index);break}
  case 'hideEvidence':evidence.close();break;
  case 'bank':selectBank(r);break;
+ case 'appendExample':sel.clear();sel.add(id);prepare();break;
  case 'mergeOrders':changeOrders(reg(id));break;
  case 'splitOrder':{const g=reg(l.reg);changeOrders(g,g.rows.find(x=>x.lid===id));break}
  case 'sendOrder':{
@@ -844,10 +977,11 @@ document.addEventListener('change',e=>{
   : by(el.dataset.bank);
  el.nextElementSibling.innerHTML=bankInfo(bankOf(r,el.value));
 });
-if (!db.invoiceRules) {
+if (!db.invoiceRules||!db.appendExample) {
  seedOrders();
  enrichExamples();
  seedPaymentExamples();
+ seedAppendExample();
  save();
 } else {
  render();

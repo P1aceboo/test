@@ -30,3 +30,13 @@ dialog .bar{margin-bottom:14px}
 .orderCompare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px}
 .orderSummary{margin:8px 0 14px;padding:12px;border-radius:8px;background:#f4f7f7;overflow-wrap:anywhere;line-height:1.55;font-size:14px}
 .orderCompare section:last-child .orderSummary{background:#e6f4ee}
+.exampleHint,.appendPreview{background:#e8f5ef;color:#165343;border-radius:8px;line-height:1.55;padding:12px 16px}
+.exampleHint{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:0 16px 6px;font-size:14px}
+.ppChoice{margin:16px 0 0;padding:10px 14px;border:1px solid #e6cd8d;background:#fff9e9;border-radius:9px;min-width:0}
+.ppChoice legend{font-weight:650;color:#724913;padding:0 5px}
+.ppChoice label{display:flex;align-items:baseline;gap:8px;cursor:pointer;padding:7px;background:white;border:1px solid #e2e6e3;border-radius:7px;margin:5px 0}
+.ppChoice label:has(:checked){background:#e8f5ef;border-color:var(--green)}
+.ppChoice input{accent-color:var(--green)}
+.ppChoice small,.appendPreview small{line-height:1.5;font-weight:400}
+.appendPreview{margin-top:10px}
+#previewTotal{margin-top:16px}
