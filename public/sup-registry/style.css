@@ -14,3 +14,19 @@
 #previewTotal{font-weight:650}
 dialog .bar{margin-bottom:14px}
 .bankBlock .bar{margin-bottom:6px}
+.orderTitle,.orderTools{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.orderTitle{margin:20px 0 8px}
+.orderTitle h3{margin:0;font-size:16px}
+.orderTitle label,.orderHistory summary{cursor:pointer}
+.orderTitle input{width:17px;height:17px;vertical-align:middle}
+.orderTitle:has(:checked){color:var(--green)}
+.orderTools{position:sticky;top:0;z-index:2;background:#e6f4ee;padding:12px;border-radius:8px;font-size:14px}
+.orderTools span{flex:1 1 200px}
+.orderTools button:enabled{background:var(--green);color:white;border-color:var(--green)}
+.orderHistory{padding:10px 0;margin:8px 0;border-block:1px solid var(--line);font-size:14px}
+.orderHistory summary{color:var(--green);font-weight:600}
+.orderHistory details{padding:10px 12px 0}
+.orderHistory details summary{margin-bottom:10px}
+.orderCompare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px}
+.orderSummary{margin:8px 0 14px;padding:12px;border-radius:8px;background:#f4f7f7;overflow-wrap:anywhere;line-height:1.55;font-size:14px}
+.orderCompare section:last-child .orderSummary{background:#e6f4ee}
