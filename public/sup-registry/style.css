@@ -144,3 +144,15 @@ dialog,.bar,.actions,.orderSummary,.facts,.exampleHint{overflow-wrap:anywhere}
  .dates button{padding:7px;min-height:32px}
 }
 .recon summary{font-weight:600;cursor:pointer;color:var(--green);margin:10px 0}
+.bill,.schedule{margin:14px 0;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:#f4f8f6;overflow-wrap:anywhere}
+.bill .bar{margin-bottom:6px}
+.bill label{display:grid;gap:6px;margin-top:12px}
+.bill textarea{resize:vertical;min-height:84px;line-height:1.45;width:100%;font:inherit;padding:10px;border:1px solid #bdceca;border-radius:8px;color:inherit}
+.bill input{max-width:230px}
+.schedule{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.schedule label{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bill .link{margin:4px 10px 0 0}
+.paymentLine label,.bill label{min-width:0}
+.paymentLine>label,.paymentLine>input{display:grid;gap:6px;margin:9px 0}
+.paymentLine select,.paymentLine input,.bill input{max-width:100%;min-width:0}
+.fees{font-weight:600;color:var(--green)}
