@@ -40,3 +40,76 @@ dialog .bar{margin-bottom:14px}
 .ppChoice small,.appendPreview small{line-height:1.5;font-weight:400}
 .appendPreview{margin-top:10px}
 #previewTotal{margin-top:16px}
+/* Заголовки и фильтры */
+.gridArea{container-type:inline-size;overflow:visible}
+.gridArea table{table-layout:fixed;font-size:13px;line-height:1.45}
+.gridArea td,.gridArea th{padding:10px 7px;vertical-align:top}
+.gridArea td,.gridArea th,.gridArea td .link,.tag,.nowrap,.num,.sourceLink,button,a,.metric,.orderTitle h3{white-space:normal;overflow-wrap:anywhere;min-width:0}
+.gridArea th:empty:first-child{width:34px}
+.gridArea th:empty:last-child{width:83px}
+.gridArea th:has([data-filter="Контрагент"]){width:14%}
+.gridArea th:has([data-filter="Заявка"]){width:10%}
+.gridArea small{font-size:12px}
+.gridArea [data-label="Заявка"] .link{font-size:12px}
+.gridArea th{font-weight:600;vertical-align:middle}
+.gridArea [data-label="Сделка"] small,.gridArea [data-label="Сделка"] a{font-size:12px}
+.gridArea [data-label="К оплате"],.gridArea [data-label="Сумма"]{font-variant-numeric:tabular-nums}
+.filterBtn{border:0;padding:3px 0;text-align:left;background:none;color:#405954;line-height:1.35;max-width:100%}
+.filterBtn svg,.columnBar svg{vertical-align:middle}
+.filterBtn:hover,.activeFilter{color:var(--green);text-decoration:underline;text-underline-offset:3px}
+.columnBar,.chips{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.columnBar{padding:10px 17px;border-top:1px solid var(--line);font-size:13px}
+.columnBar .count{margin:0 0 0 auto}
+.chips button{font-size:13px;padding:4px 8px;border:0;background:#def1ea;color:#005947}
+.filterBox{width:min(410px,94vw);padding:0}
+.filterBox label:not(.choice){display:grid;gap:7px;color:#425650}
+.filterBox .choice{display:flex;gap:8px;align-items:center;padding:6px 0}
+.filterBox .values{margin-top:14px;max-height:48vh;overflow:auto}
+.filterBox .values .fields{padding:0}
+.filterBox footer{justify-content:space-between}
+input,select,button,fieldset,.bar>*,.top>*,.actions,.chips,.filters>*,.fields>*,.orderTitle>*,.attachment>*{min-width:0;max-width:100%}
+dialog,.bar,.actions,.orderSummary,.facts,.exampleHint{overflow-wrap:anywhere}
+.fields input{width:100%}.fields input[type=checkbox]{width:auto}
+.filters select{font-size:14px}.filters input[type=search]{min-width:min(125px,100%);flex:1 1 125px}
+.urgent{color:#9e4b19}
+.metric b{font-size:clamp(17px,1.8vw,28px)}
+[hidden]{display:none!important}
+@container(max-width:1110px){
+ .gridArea:not(dialog .gridArea) table,.gridArea:not(dialog .gridArea) tbody{display:block}
+ .gridArea:not(dialog .gridArea) thead{display:none}
+ .gridArea:not(dialog .gridArea) tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));border-top:1px solid #c5d3cf;gap:12px 14px;padding:14px 18px}
+ .gridArea:not(dialog .gridArea) td{display:block;min-width:0;border:0;padding:0}
+ .gridArea:not(dialog .gridArea) td:before{content:attr(data-label);font-size:12px;color:#526960;display:block;margin-bottom:4px}
+ .gridArea:not(dialog .gridArea) .ctl{display:flex;align-items:center}
+ .gridArea:not(dialog .gridArea) tr:has(:checked){background:#f1faf6}
+}
+.wide table,.wide tbody{display:block}.wide thead{display:none}
+.wide tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));border-top:1px solid var(--line);padding:12px;gap:12px}
+.wide td{display:block;min-width:0;border:none}
+.wide td:before{content:attr(data-label);display:block;font-size:12px;color:#526960;margin-bottom:4px}
+@container(max-width:620px){
+ dialog .gridArea table,dialog .gridArea tbody{display:block}
+ dialog .gridArea thead{display:none}
+ dialog .gridArea tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr));gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+ dialog .gridArea td{min-width:0;display:block;padding:0;border:none}
+ dialog .gridArea td:before{display:block;content:attr(data-label);font-size:12px;color:#526960;margin-bottom:3px}
+}
+@media(max-width:780px){
+ .metric{padding:13px;font-size:13px}.metric b{font-size:16px}.metric small{font-size:12px}
+ .filters select{flex:1 1 140px}.filters label{flex-wrap:wrap;display:flex;align-items:center;gap:4px}.switch button{padding:8px 10px}
+ .filters,.panel>.bar{padding:12px}
+ .actions{justify-content:flex-start}.actions button{font-size:14px}
+ .division{display:none}header{gap:10px}.bar h2{font-size:18px}
+ nav{gap:15px;font-size:14px}.attachment{flex-wrap:wrap}
+ .orderTools{position:static}
+}
+@media(max-width:400px){.metrics{grid-template-columns:1fr}.metric{padding:10px 14px}.metric b{margin:4px 0}.metric small{margin:0}dialog form{padding:14px}}
+.gridArea th:has([data-filter="Статус плана"]),.gridArea th:has([data-filter="Статус заявки"]){width:11%}
+.gridArea td .tag{font-size:12px;padding:4px 6px}
+.gridArea [data-label="К оплате"] b{font-size:12px}
+@container(max-width:1110px){
+ .gridArea:not(dialog .gridArea) tbody tr{grid-template-columns:repeat(auto-fit,minmax(min(138px,100%),1fr))}
+ .gridArea:not(dialog .gridArea) .num{text-align:left}
+ .gridArea td [data-field]:before{display:block;content:attr(data-field);color:#526960;font-weight:550;margin-top:5px}
+}
+@media(max-width:400px){.metrics{grid-template-columns:1fr 1fr}.metric{padding:10px 9px}.metric b{font-size:14px}.filters select{flex-basis:100%}}
