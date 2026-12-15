@@ -40,20 +40,20 @@ dialog .bar{margin-bottom:14px}
 .ppChoice small,.appendPreview small{line-height:1.5;font-weight:400}
 .appendPreview{margin-top:10px}
 #previewTotal{margin-top:16px}
-/* Р—Р°РіРѕР»РѕРІРєРё Рё С„РёР»СЊС‚СЂС‹ */
+/* Заголовки и фильтры */
 .gridArea{container-type:inline-size;overflow:visible}
 .gridArea table{table-layout:fixed;font-size:13px;line-height:1.45}
 .gridArea td,.gridArea th{padding:10px 7px;vertical-align:top}
 .gridArea td,.gridArea th,.gridArea td .link,.tag,.nowrap,.num,.sourceLink,button,a,.metric,.orderTitle h3{white-space:normal;overflow-wrap:anywhere;min-width:0}
 .gridArea th:empty:first-child{width:34px}
 .gridArea th:empty:last-child{width:83px}
-.gridArea th:has([data-filter="РљРѕРЅС‚СЂР°РіРµРЅС‚"]){width:14%}
-.gridArea th:has([data-filter="Р—Р°СЏРІРєР°"]){width:10%}
+.gridArea th:has([data-filter="Контрагент"]){width:14%}
+.gridArea th:has([data-filter="Заявка"]){width:10%}
 .gridArea small{font-size:12px}
-.gridArea [data-label="Р—Р°СЏРІРєР°"] .link{font-size:12px}
+.gridArea [data-label="Заявка"] .link{font-size:12px}
 .gridArea th{font-weight:600;vertical-align:middle}
-.gridArea [data-label="РЎРґРµР»РєР°"] small,.gridArea [data-label="РЎРґРµР»РєР°"] a{font-size:12px}
-.gridArea [data-label="Рљ РѕРїР»Р°С‚Рµ"],.gridArea [data-label="РЎСѓРјРјР°"]{font-variant-numeric:tabular-nums}
+.gridArea [data-label="Сделка"] small,.gridArea [data-label="Сделка"] a{font-size:12px}
+.gridArea [data-label="К оплате"],.gridArea [data-label="Сумма"]{font-variant-numeric:tabular-nums}
 .filterBtn{border:0;padding:3px 0;text-align:left;background:none;color:#405954;line-height:1.35;max-width:100%}
 .filterBtn svg,.columnBar svg{vertical-align:middle}
 .filterBtn:hover,.activeFilter{color:var(--green);text-decoration:underline;text-underline-offset:3px}
@@ -104,9 +104,9 @@ dialog,.bar,.actions,.orderSummary,.facts,.exampleHint{overflow-wrap:anywhere}
  .orderTools{position:static}
 }
 @media(max-width:400px){.metrics{grid-template-columns:1fr}.metric{padding:10px 14px}.metric b{margin:4px 0}.metric small{margin:0}dialog form{padding:14px}}
-.gridArea th:has([data-filter="РЎС‚Р°С‚СѓСЃ РїР»Р°РЅР°"]),.gridArea th:has([data-filter="РЎС‚Р°С‚СѓСЃ Р·Р°СЏРІРєРё"]){width:11%}
+.gridArea th:has([data-filter="Статус плана"]),.gridArea th:has([data-filter="Статус заявки"]){width:11%}
 .gridArea td .tag{font-size:12px;padding:4px 6px}
-.gridArea [data-label="Рљ РѕРїР»Р°С‚Рµ"] b{font-size:12px}
+.gridArea [data-label="К оплате"] b{font-size:12px}
 @container(max-width:1110px){
  .gridArea:not(dialog .gridArea) tbody tr{grid-template-columns:repeat(auto-fit,minmax(min(138px,100%),1fr))}
  .gridArea:not(dialog .gridArea) .num{text-align:left}
