@@ -40,20 +40,20 @@ dialog .bar{margin-bottom:14px}
 .ppChoice small,.appendPreview small{line-height:1.5;font-weight:400}
 .appendPreview{margin-top:10px}
 #previewTotal{margin-top:16px}
-/* Заголовки и фильтры */
+/* Р—Р°РіРѕР»РѕРІРєРё Рё С„РёР»СЊС‚СЂС‹ */
 .gridArea{container-type:inline-size;overflow:visible}
 .gridArea table{table-layout:fixed;font-size:13px;line-height:1.45}
 .gridArea td,.gridArea th{padding:10px 7px;vertical-align:top}
 .gridArea td,.gridArea th,.gridArea td .link,.tag,.nowrap,.num,.sourceLink,button,a,.metric,.orderTitle h3{white-space:normal;overflow-wrap:anywhere;min-width:0}
 .gridArea th:empty:first-child{width:34px}
 .gridArea th:empty:last-child{width:83px}
-.gridArea th:has([data-filter="Контрагент"]){width:14%}
-.gridArea th:has([data-filter="Заявка"]){width:10%}
+.gridArea th:has([data-filter="РљРѕРЅС‚СЂР°РіРµРЅС‚"]){width:14%}
+.gridArea th:has([data-filter="Р—Р°СЏРІРєР°"]){width:10%}
 .gridArea small{font-size:12px}
-.gridArea [data-label="Заявка"] .link{font-size:12px}
+.gridArea [data-label="Р—Р°СЏРІРєР°"] .link{font-size:12px}
 .gridArea th{font-weight:600;vertical-align:middle}
-.gridArea [data-label="Сделка"] small,.gridArea [data-label="Сделка"] a{font-size:12px}
-.gridArea [data-label="К оплате"],.gridArea [data-label="Сумма"]{font-variant-numeric:tabular-nums}
+.gridArea [data-label="РЎРґРµР»РєР°"] small,.gridArea [data-label="РЎРґРµР»РєР°"] a{font-size:12px}
+.gridArea [data-label="Рљ РѕРїР»Р°С‚Рµ"],.gridArea [data-label="РЎСѓРјРјР°"]{font-variant-numeric:tabular-nums}
 .filterBtn{border:0;padding:3px 0;text-align:left;background:none;color:#405954;line-height:1.35;max-width:100%}
 .filterBtn svg,.columnBar svg{vertical-align:middle}
 .filterBtn:hover,.activeFilter{color:var(--green);text-decoration:underline;text-underline-offset:3px}
@@ -104,12 +104,43 @@ dialog,.bar,.actions,.orderSummary,.facts,.exampleHint{overflow-wrap:anywhere}
  .orderTools{position:static}
 }
 @media(max-width:400px){.metrics{grid-template-columns:1fr}.metric{padding:10px 14px}.metric b{margin:4px 0}.metric small{margin:0}dialog form{padding:14px}}
-.gridArea th:has([data-filter="Статус плана"]),.gridArea th:has([data-filter="Статус заявки"]){width:11%}
+.gridArea th:has([data-filter="РЎС‚Р°С‚СѓСЃ РїР»Р°РЅР°"]),.gridArea th:has([data-filter="РЎС‚Р°С‚СѓСЃ Р·Р°СЏРІРєРё"]){width:11%}
 .gridArea td .tag{font-size:12px;padding:4px 6px}
-.gridArea [data-label="К оплате"] b{font-size:12px}
+.gridArea [data-label="Рљ РѕРїР»Р°С‚Рµ"] b{font-size:12px}
 @container(max-width:1110px){
  .gridArea:not(dialog .gridArea) tbody tr{grid-template-columns:repeat(auto-fit,minmax(min(138px,100%),1fr))}
  .gridArea:not(dialog .gridArea) .num{text-align:left}
  .gridArea td [data-field]:before{display:block;content:attr(data-field);color:#526960;font-weight:550;margin-top:5px}
 }
 @media(max-width:400px){.metrics{grid-template-columns:1fr 1fr}.metric{padding:10px 9px}.metric b{font-size:14px}.filters select{flex-basis:100%}}
+.dayTools,.dayAlert{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+.dayTools span,.dataCaption{font-size:13px;color:#516c67;line-height:1.55}
+.dayTools .tag{margin-right:6px;color:#006954}
+.dayAlert{padding:10px 15px;border-radius:9px;background:#fff2df;border:1px solid #efdeb8}
+.dayAlert .link,.negative{color:#93400d}
+.finRows{font-size:14px;font-variant-numeric:tabular-nums;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.finRows>div{display:grid;grid-template-columns:1.15fr repeat(calc(var(--cells) - 1),1fr);align-items:center;gap:8px;padding:10px}
+.finRows>div:first-child{background:#edf5f2;color:#385751;font-size:13px;font-weight:600}
+.finRows>div+div{border-top:1px solid var(--line)}
+.finRows span{overflow-wrap:anywhere;min-width:0}
+.finRows span:not(:first-child){text-align:right}
+.dayFacts{grid-template-columns:repeat(3,minmax(0,1fr));line-height:1.4}
+.dayFacts dd{font-weight:600;font-variant-numeric:tabular-nums}
+.recon{background:#f4f8f6;padding:15px 18px;border-radius:12px;line-height:1.5}
+.recon h3{margin:8px 0}
+.dayFoot,.dates,.finRows+small{margin-top:14px}
+.dates{justify-content:flex-start}
+.dayTools button,.dates button{font-size:14px}
+@media(max-width:650px){
+ .dayFacts{grid-template-columns:repeat(auto-fit,minmax(116px,1fr))}
+ .finRows>div:first-child{display:none}
+ .finRows>div{display:block}
+ .finRows span{display:flex;justify-content:space-between;gap:12px;line-height:1.8;text-align:right}
+ .finRows span:before{content:attr(data-col);font-weight:400;color:#57706e;text-align:left}
+ .finRows span:first-child{font-weight:650}
+ .dayTools .actions{justify-content:flex-start}
+ .dayTools button{font-size:13px;padding:9px}
+ .recon{padding:12px}
+ .dates button{padding:7px;min-height:32px}
+}
+.recon summary{font-weight:600;cursor:pointer;color:var(--green);margin:10px 0}
