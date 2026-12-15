@@ -88,7 +88,7 @@ function exportConflict(g){
    const r=by(x.rid);
    const reason=blockReason(r,x);
    if(reason)return reason;
-   if(x.amount>debt(r))return 'Сумма превышает остаток по '+r.id+'. Обновите реестр.';
+
   }
  }catch(err){return err.message}
  return '';
@@ -120,9 +120,10 @@ function exchange(a,id){
  const g=a==='bankSent'?reg(line(id)?.reg):reg(id);
  if(!g||g.withdrawn)throw Error('Обновите реестр');
  let label;
- if(a==='ack'&&g.pending){g.pending=false;g.sent=true;label='ПП созданы'}
- else if(a==='review'&&g.pending){g.pending=false;g.review=true;label='Требует проверки'}
- else if(a==='recheck'&&g.review){g.review=false;g.pending=true;label='Повторная сверка'}
+ if(a==='ack'&&g.pending){
+  g.pending=false;g.sent=true;label='ПП созданы';
+  g.warnings=(g.warnings||[]).filter(w=>w.kind!=='exchange');
+ }
  else if(a==='receiveFile'&&!registerLock(g)){exportRegister(g);g.received=true;label='Передан XLSX'}
  else if(a==='bankSent'&&g.sent){
   const item=g.rows.find(x=>x.lid===id);
@@ -224,15 +225,50 @@ function bankFee(l){
 }
 function requestNumber(id){return 'LT'+String(id).padStart(6,'0')+'PR'}
 const bankSent=g=>g.rows.some(x=>x.bankSent);
+// Статус оплаты заявки учитывает все её платежи, включая другие реестры.
 function registryStatus(g){
- if(g.review||(!g.sent&&!g.pending&&!g.rows.some(x=>x.paid||x.final)&&exportConflict(g)))return 'Требует проверки';
- if(g.rows.every(x=>!unfinished(x)))return 'Обработан';
- if(g.pending)return 'Отправлен в 1С';
- if(g.sent||g.received||bankSent(g)||g.rows.some(x=>x.paid||x.final))return 'В обработке';
- return 'Передан бухгалтерии';
+ const requests=[...new Set(g.rows.map(x=>x.rid).filter(Boolean))].map(id=>paymentState(by(id)));
+ if(requests.length&&requests.every(s=>s==='Оплачено'))return 'Закрыт';
+ if(requests.some(s=>s==='Частично оплачено'||s==='Оплачено')||g.sent||g.received||bankSent(g)||g.rows.some(x=>x.paid||x.final))return 'В обработке';
+ return g.pending?'Отправлен в 1С':'Передан бухгалтерии';
+}
+function warningsFor(g,item){
+ return (g.warnings||[]).filter(w=>w.orderId===item.exportId);
+}
+function reportWarning(g,item,kind,message,details){
+ const orderId=item.exportId;
+ g.warnings=(g.warnings||[]).filter(w=>w.orderId!==orderId||w.kind!==kind);
+ g.warnings.push({orderId,kind,message,details});
+ logOrders(g,orderName(g,item)+' · Требует проверки',[],[],message);
+}
+function warningText(g,item){
+ const notices=warningsFor(g,item);
+ if(!notices.length)return '';
+ return '<div class="note" role="note" style="margin:5px 0;padding:7px;line-height:1.45;color:#714410"><strong>Требует проверки</strong>'+
+   notices.map(w=>'<div>'+E(orderName(g,item))+' · '+E(w.message)+'</div>').join('')+'</div>';
+}
+function warningEvent(a,id){
+ const g=reg(line(id)?.reg),item=g?.rows.find(x=>x.lid===id);
+ if(!item||g.withdrawn)throw Error('Обновите реестр.');
+ if(a==='review'){
+  reportWarning(g,item,'exchange',g.pending?'1С не подтвердила создание ПП.':'Не получен ответ 1С о статусе ПП.');
+ }else{
+  g.warnings=(g.warnings||[]).filter(w=>w.orderId!==item.exportId);
+  logOrders(g,orderName(g,item)+' · Сверка завершена',[],[]);
+ }
+ return ()=>openReg(g);
 }
 function migrate(){
- if(db.labelsVersion===7)return;
+ if(db.labelsVersion===8)return;
+ for(const g of db.regs){
+  if(g.review){
+   g.pending=true;
+   const groups=orders(g);
+   if(groups.length===1)reportWarning(g,groups[0][1][0],'exchange','1С не подтвердила создание ПП.');
+   delete g.review;
+  }
+ }
+ if(db.labelsVersion===7){db.labelsVersion=8;return}
  const ids=new Map();
  for(const r of db.requests){
   if(/^ЗП-\d+$/.test(r.id)){
@@ -249,7 +285,7 @@ function migrate(){
   for(const h of g.history||[])for(const o of [...h.before,...h.after])for(const x of o.parts)if(ids.has(x.rid))x.rid=ids.get(x.rid);
   if(['РП-81','РП-83'].includes(g.id)&&g.sent)g.rows.forEach(x=>x.bankSent=true);
  }
- db.labelsVersion=7;
+ db.labelsVersion=8;
 }
 function check(id,disabled=false){return '<input aria-label="Выбрать '+E(id)+'" data-select="'+E(id)+'" type="checkbox" '+(sel.has(id)?'checked ':'')+(disabled?'disabled':'')+'>'}
 function reqMatch(r,l){return (!q||[r.id,r.company,r.invoice,r.internal,r.deal].some(v=>String(v||'').toLowerCase().includes(q.toLowerCase())))&&(!who||(l?.owner||r.owner)===who)&&(!currency||r.cur===currency)&&(!status||(l?state(l):r.status)===status)&&(!urgent||urgencyOf(r)===urgent)&&(!due||(r.due&&r.due<=due))&&(!onlyOpen||(l?canTransfer(l):available(r)>0))}
@@ -436,6 +472,10 @@ function table(h,rows,extra=[]){
  const box=document.createElement('div');
  box.innerHTML='<div class="scroll gridArea '+(h.length>11?'wide':'')+'"><div class="columnBar"><button type="button" class="link allCols">'+icon+' Фильтры</button><span class="chips"></span><small class="count"></small><button type="button" class="link clearAll">Сбросить все</button></div><table><thead><tr>'+h.map(x=>'<th>'+(x?filterBtn(x):'')+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table><div class="empty" hidden>Нет строк по выбранным условиям</div></div>';
  const area=box.firstChild;
+ if(h.includes('Предупреждение')){
+  const widths=[7,8,12,9,10,10,11,10,17,6];
+  area.querySelectorAll('th').forEach((el,i)=>el.style.width=widths[i]+'%');
+ }
  area.dataset.extra=JSON.stringify(extra);
  for(const row of area.querySelectorAll('tbody tr')){
   const data=JSON.parse(row.dataset.fields||'{}');
@@ -925,9 +965,9 @@ function orders(g){
  return [...result.entries()];
 }
 function registers(){
- return table(['Реестр','Дата оплаты','Контрагент','Номер ПП','Счёт на оплату','К оплате','Статус реестра','Отметка банка',''],db.regs.filter(g=>!g.withdrawn).flatMap(g=>orders(g).map(([name,items])=>{
+ return table(['Реестр','Дата оплаты','Контрагент','Номер ПП','Счёт на оплату','К оплате','Статус реестра','Отметка банка','Предупреждение',''],db.regs.filter(g=>!g.withdrawn).flatMap(g=>orders(g).map(([name,items])=>{
   const st=registryStatus(g);
-  return '<tr><td>'+btn(g.id,'reg',g.id,'link')+'</td><td>'+fmt(g.date)+'</td><td>'+E(items[0].company)+'</td><td>'+btn(name,'reg',g.id,'link')+'</td><td>'+items.map(x=>'<div>'+E(x.invoice||x.title)+' · '+cash(x.amount,x.cur)+'</div>').join('')+'</td><td class="num"><b>'+totals(items)+'</b></td><td>'+tag(st,st==='Требует проверки')+'</td><td>'+(items.some(x=>x.bankSent)?'Отправлено в банк':'—')+'</td><td>'+btn('Открыть','reg',g.id,'link')+'</td></tr>';
+  return '<tr><td>'+btn(g.id,'reg',g.id,'link')+'</td><td>'+fmt(g.date)+'</td><td>'+E(items[0].company)+'</td><td>'+btn(name,'reg',g.id,'link')+'</td><td>'+items.map(x=>'<div>'+E(x.invoice||x.title)+' · '+cash(x.amount,x.cur)+'</div>').join('')+'</td><td class="num"><b>'+totals(items)+'</b></td><td>'+tag(st)+'</td><td>'+(items.some(x=>x.bankSent)?'Отправлено в банк':'—')+'</td><td>'+(warningText(g,items[0])||'—')+'</td><td>'+btn('Открыть','reg',g.id,'link')+'</td></tr>';
  })).join(''));
 }
 function mergeIssue(rows){
@@ -966,7 +1006,7 @@ function registerHistory(g){
 function registerLock(g){
  if(g.withdrawn)return 'Архивный реестр.';
  if(bankSent(g))return 'Отправлено в банк. Состав всего реестра доступен только для чтения.';
- if(g.pending||g.review)return 'Проверяем результат обмена. Повторная отправка недоступна.';
+ if(g.pending)return 'Реестр отправлен. Ожидается ответ 1С.';
  if(g.received)return 'XLSX получен бухгалтерией.';
  if(g.sent)return 'ПП созданы в 1С. Состав ПП в 1С не перезаписывается.';
  if(g.rows.some(x=>x.paid||x.final||x.payments?.length))return 'По реестру есть оплаты. Состав зафиксирован.';
@@ -1017,10 +1057,10 @@ function changeOrders(g,splitLine){
 }
 function openReg(g,message=''){
  const lock=registerLock(g),groups=orders(g);
- const st=registryStatus(g),conflict=st==='Требует проверки';
+ const st=registryStatus(g);
  const rub=g.rows.every(x=>x.cur==='RUB');
- const send=st==='Передан бухгалтерии'?(rub?btn('Отправить в 1С','sendOrder',g.id,'primary'):btn('Передать XLSX','receiveFile',g.id,'primary')):'';
- const events=g.pending?btn('ПП созданы','ack',g.id)+btn('Ошибка обмена','review',g.id):g.review?btn('Повторить сверку','recheck',g.id):'';
+ const send=!lock?(rub?btn('Отправить в 1С','sendOrder',g.id,'primary'):btn('Передать XLSX','receiveFile',g.id,'primary')):'';
+ const events=g.pending?btn('ПП созданы','ack',g.id):'';
  const actions=btn('Скачать XLSX','exportRegister',g.id)+send+events;
  const selectable=!lock&&groups.length>1;
  const toolbar=selectable?'<div class="orderTools"><span role="status"></span>'+btn('Объединить в одно ПП','mergeOrders',g.id)+'</div>':'';
@@ -1034,12 +1074,15 @@ function openReg(g,message=''){
   const title=E(name)+' · '+E(first.company)+' · '+totals(items);
   return '<div class="orderTitle"><h3>'+(selectable?'<label><input type="checkbox" data-order value="'+E(name)+'"> '+title+'</label>':title)+'</h3>'+
    (!lock&&items.length>1?btn('Разъединить счета','splitOrder',first.lid):'')+'</div>'+
+   warningText(g,first)+
    (first.account?'<p>Плательщик и счёт · '+E(first.payer)+' · '+E(first.contract||'Без договора')+'</p>'+(first.bank?bankInfo(first.bank):E(first.account)):'')+
    table(['Заявка','Сделка','Счёт на оплату','К оплате','Оплачено','Статус оплаты'],items.map(x=>'<tr><td>'+(x.rid?btn(x.rid,'detail',x.rid,'link'):E(x.title))+'</td><td>'+dealLink(x)+'<small>'+E(x.internal)+'</small></td><td>'+E(x.invoice||'—')+'<small>'+docButton(by(x.rid))+'</small></td><td>'+cash(x.amount,x.cur)+'</td><td>'+cash(x.paid,x.cur)+'</td><td>'+E(paymentState(by(x.rid)))+'</td></tr>').join(''))+
    (items.some(x=>x.bankSent)?tag('Отправлено в банк'):g.sent&&left?btn('Отправлено в банк','bankSent',first.lid):'')+
-   notice+(g.withdrawn||conflict||g.pending?'':left?'<p>'+btn('Прикрепить оплату','pay',first.lid)+' · В работе '+cash(left,first.cur)+'</p>':tag(items.every(x=>x.paid===x.amount)?'Оплачено':'Выполнено'))+paymentHistory(items);
+   notice+(g.withdrawn?'':left?'<p>'+btn('Прикрепить оплату','pay',first.lid)+' · В работе '+cash(left,first.cur)+'</p>':tag(items.every(x=>x.paid===x.amount)?'Оплачено':'Выполнено'))+paymentHistory(items)+
+   '<div class="bar"><small>Учебная проверка · '+E(name)+'</small>'+
+   (warningsFor(g,first).length?btn('Завершить сверку','recheck',first.lid,'link'):btn('Ошибка обмена','review',first.lid,'link'))+'</div>';
  }).join('');
- modal(g.id+' · Реестр на оплату','<div class="bar">'+tag(st,conflict)+'<span>'+fmt(g.date)+' · '+totals(g.rows)+'</span><div class="actions">'+actions+'</div></div>'+
+ modal(g.id+' · Реестр на оплату','<div class="bar">'+tag(st)+'<span>'+fmt(g.date)+' · '+totals(g.rows)+'</span><div class="actions">'+actions+'</div></div>'+
   '<small>Учебный обмен · действия с 1С и банком моделируются в браузере.</small>'+
   (lock||message?'<p class="note">'+E(lock||message)+'</p>':'')+registerHistory(g)+toolbar+body);
  dialog.scrollTop=0;
@@ -1066,12 +1109,12 @@ function payment(l){
  const open=items.filter(unfinished);
  const cur=items[0].cur;
  if(g.withdrawn||!open.length)return notify('ПП закрыто');
- const fields=open.map((x,i)=>field((x.rid||x.title)+' · '+(x.invoice||'')+' · '+cur,'part'+i,rnd(x.amount-x.paid),'number','required min="0" step="0.01" max="'+rnd(x.amount-x.paid)+'"')).join('');
+ const fields=open.map((x,i)=>field((x.rid||x.title)+' · '+(x.invoice||'')+' · '+cur,'part'+i,rnd(x.amount-x.paid),'number','required min="0" step="0.01"')).join('');
  const remaining=total(open,x=>x.amount-x.paid);
  modal('Прикрепить оплату · '+items[0].company,
   '<p>'+E(g.id)+' · '+E(orderName(g,items[0]))+' · Осталось по ПП '+cash(remaining,cur)+'</p>'+
   '<div class="fields">'+field('Номер оплаты из 1С','no','','text','required')+field('Дата платежа','date',g.date,'date','required')+
-  field('ID оплаты в 1С, если известен','externalId')+num('Сумма оплаты, '+cur,'actual',remaining,remaining)+'</div>'+
+  field('ID оплаты в 1С, если известен','externalId')+num('Сумма оплаты, '+cur,'actual',remaining)+'</div>'+
   '<h3>Распределение по счетам</h3><div class="fields">'+fields+field('Файл ПП','file','','file')+'</div>'+
   '<p id="distributed"></p>'+pick('Результат ПП','result',['Ожидается доплата','Без доплаты'],'Ожидается доплата')+
   '<small>При полной оплате ПП закрывается. При завершении без доплаты остаток доступен для нового плана.</small>',
@@ -1079,16 +1122,28 @@ function payment(l){
    const no=v.no.trim(),externalId=v.externalId.trim();
    const amounts=open.map((x,i)=>+v['part'+i]);
    const actual=+v.actual;
-   if(!no||!actual||total(amounts,n=>n)!==actual)throw Error('Сумма распределения должна совпадать с суммой оплаты.');
+   if(!no||!actual)throw Error('Укажите номер и сумму оплаты.');
+   const allocated=total(amounts,n=>n);
+   const discrepancy=()=>{
+    if(allocated!==actual)return 'Платёж № '+no+' · сумма долей '+(allocated>actual?'выше':'ниже')+' суммы платежа на '+cash(Math.abs(rnd(actual-allocated)),cur)+'.';
+    for(const [i,x] of open.entries()){
+     const limit=Math.min(rnd(x.amount-x.paid),x.rid?debt(by(x.rid)):Infinity);
+     if(amounts[i]>limit)return 'По счёту '+(x.invoice||x.title)+' указано '+cash(amounts[i],cur)+', остаток '+cash(limit,cur)+'.';
+    }
+   };
    const duplicate=flat().some(x=>x.payments.some(p=>{
     if(externalId&&p.externalId)return externalId===p.externalId;
     return p.no===no&&p.date===v.date&&x.cur===cur&&x.payer===items[0].payer;
    }));
    if(duplicate)throw Error('Оплата уже учтена. Проверьте ID и распределение в истории.');
-   for(const [i,x] of open.entries()){
-    if(amounts[i]<0||amounts[i]>rnd(x.amount-x.paid)||(x.rid&&amounts[i]>debt(by(x.rid))))throw Error('Превышен остаток по счёту '+x.invoice);
-   }
    const file=v.file?.size?await fileData(v.file):null;
+   const issue=discrepancy();
+   if(issue){
+    // Исходные данные сохраняем отдельно от подтверждённых распределений.
+    reportWarning(g,items[0],'amount:'+no,issue,{no,externalId,date:v.date,actual,amounts,file});
+    return ()=>openReg(g);
+   }
+   g.warnings=(g.warnings||[]).filter(w=>w.orderId!==items[0].exportId||w.kind!=='amount:'+no);
    const paymentId=externalId||uid();
    const final=actual===remaining||v.result==='Без доплаты';
    open.forEach((x,i)=>{
@@ -1110,7 +1165,11 @@ function payment(l){
  const form=dialog.querySelector('form');
  form.oninput=()=>{
   const sum=total([...form.querySelectorAll('[name^=part]')],el=>Number(el.value));
-  form.querySelector('#distributed').textContent=(sum===0?'Не распределен':sum<Number(form.elements.actual.value)?'Частично распределен':sum>Number(form.elements.actual.value)?'Требует проверки':'Распределен')+' · '+cash(sum,cur)+' · Разница '+cash(rnd(Number(form.elements.actual.value)-sum),cur);
+  const delta=rnd(Number(form.elements.actual.value)-sum);
+  const over=open.some((x,i)=>Number(form.elements['part'+i].value)>rnd(x.amount-x.paid));
+  form.querySelector('#distributed').textContent=(delta||over?
+   'Требует проверки · '+orderName(g,items[0])+' · '+(delta?'Разница '+cash(Math.abs(delta),cur):'Сумма превышает остаток')+'. Данные сохранятся с предупреждением до уточнения долей.':
+   (sum?'Распределен':'Не распределен')+' · '+cash(sum,cur));
  };
  form.oninput();
 }
@@ -1150,7 +1209,9 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-action]')
  case 'appendExample':sel.clear();sel.add(id);prepare();break;
  case 'mergeOrders':changeOrders(reg(id));break;
  case 'splitOrder':{const g=reg(l.reg);changeOrders(g,g.rows.find(x=>x.lid===id));break}
- case 'ack':case 'review':case 'recheck':case 'receiveFile':case 'bankSent':
+ case 'review':case 'recheck':
+  commitChange(()=>warningEvent(a,id)).then(next=>next()).catch(err=>{dialog.close();notify(err.message)});break;
+ case 'ack':case 'receiveFile':case 'bankSent':
   commitChange(()=>exchange(a,id)).then(next=>next()).catch(err=>{dialog.close();notify(err.message)});break;
  case 'sendOrder':{
   commitChange(()=>sendOrder(reg(id))).then(next=>next()).catch(err=>{dialog.close();notify(err.message)});
@@ -1185,6 +1246,6 @@ if (!db.invoiceRules||!db.appendExample) {
  seedPaymentExamples();
  seedAppendExample();
  migrate();save();
-} else if(db.labelsVersion!==7){migrate();save()} else {
+} else if(db.labelsVersion!==8){migrate();save()} else {
  render();
 }
