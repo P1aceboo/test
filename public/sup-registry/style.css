@@ -156,3 +156,11 @@ dialog,.bar,.actions,.orderSummary,.facts,.exampleHint{overflow-wrap:anywhere}
 .paymentLine>label,.paymentLine>input{display:grid;gap:6px;margin:9px 0}
 .paymentLine select,.paymentLine input,.bill input{max-width:100%;min-width:0}
 .fees{font-weight:600;color:var(--green)}
+
+.shortfall{margin:12px 0;padding:12px 16px;border:1px solid #efb6b5;border-left:4px solid #be2824;border-radius:8px;background:#fff5f4;color:#a21c17;line-height:1.55;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.shortfall small{display:block;color:#763834}
+.metric .negative,.dayAlert .link,.finRows .negative,.dayFacts .negative{color:#b4201b;font-weight:700}
+button.deleteLink{border-color:#e9bbb9;color:#ad201b;background:white}
+button.deleteLink:hover{background:#fff1f0}
+button.primary.deleteConfirm{background:#b4201b;border-color:#b4201b;color:white}
+.draftArchive{margin-top:16px;padding:12px 18px;background:white;border-radius:10px}
