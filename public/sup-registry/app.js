@@ -58,7 +58,9 @@ function blockReason(r,except){
  if(other)return 'Оплата по этому счёту уже учтена в '+other.rid+'. Проверьте исходную заявку.';
  return '';
 }
+function eligible(r){return !!r&&['На согласовании','Зафиксировано','Из сделки'].includes(r.status)}
 function available(r){
+ if(!eligible(r))return 0;
  if(blockReason(r)||db.lines.some(l=>!l.reg&&l.rid&&sameInvoice(r,by(l.rid))))return 0;
  return Math.max(0,debt(r));
 }
@@ -108,7 +110,7 @@ function currentRow(l){
  return l.reg?reg(l.reg)?.rows.find(x=>x.lid===l.id):null;
 }
 function canTransfer(l){
- return !!l.rid&&!l.reg&&operation(l)!=='Резерв'&&approved(by(l.rid))&&!blockReason(by(l.rid));
+ return (!db.calendar||l.date>=db.calendar.today)&&!l.pending&&!!l.rid&&!l.reg&&operation(l)!=='Резерв'&&approved(by(l.rid))&&!blockReason(by(l.rid));
 }
 // Условия платежа фиксируются в строке РП при сборке.
 function residence(r){
@@ -147,7 +149,7 @@ function clockUI(g){
 function payBank(r){return {...r,cur:payCur(r)}}
 function payerOptions(c){
  const suffix={CNY:'1120',USD:'1121',GEL:'1122',EUR:'1123',TRY:'1124',INR:'1125'};
- return c==='RUB'?['ЛТГФ · 0112','ЛТГФ · 0374']:['ЛТГФ · '+suffix[c]];
+ return c==='RUB'?['ЛТГФ · 0112','ЛТГФ · 0374','ЛТГФ · 0941']:['ЛТГФ · '+suffix[c]];
 }
 function payerFull(x){
  const code={RUB:'810',USD:'840',CNY:'156',EUR:'978',GEL:'981',INR:'356',TRY:'949'};
@@ -221,7 +223,7 @@ function nextDemoDay(g){
   if(!isDraft(g))throw Error('Уже отправлено.');
   const old=g.date;
   g.date=next.toISOString().slice(0,10);
-  for(const x of g.rows){x.date=g.date;line(x.lid).date=g.date}
+  for(const x of g.rows){x.date=g.date;line(x.lid).date=g.date;Planner.log(line(x.lid),'Перенос черновика ПП',fmt(old),fmt(g.date),g.id)}
   logOrders(g,'Изменена дата оплаты',[],orderSnapshot(orders(g)),fmt(old)+' → '+fmt(g.date));
   demoTime='09:00';date=g.date;
   return ()=>openReg(g);
@@ -233,27 +235,29 @@ function accountView(b){
 }
 function updateAccounts(b,selector){
  const rows=selector.value===''?b.accounts:[b.accounts[+selector.value]];
- const payments=lines().filter(l=>operation(l)==='Оплата');
+ const payments=lines().filter(debitLine);
  const totals=assigned(b,date);
  const needed=a=>totals.find(x=>x.name===a.name).needed;
- const other=total(payments.filter(l=>!bound(l)),cost);
- dialog.querySelector('#accountTotals').innerHTML=finRows(['Банк и счёт','Остаток','Назначено','После ПП'],rows.map(a=>[a.name,cash(a.balance,a.cur),cash(needed(a),a.cur),cash(rnd(a.balance-needed(a)),a.cur)]))+
- facts([['Баланс выбранных счетов',total(rows,a=>rub(a.balance,rates[a.cur]))],['После назначенных ПП',total(rows,a=>rub(a.balance-needed(a),rates[a.cur]))],['Без счёта списания по компании',other]])+
- '<small>Суммы по выбранным счетам учитывают только назначенные ПП. Резерв и свободные строки входят в общий прогноз выше.</small>';
+ const chosen=selector.value===''?b:accountSlice(b,totals[+selector.value]);
+ dialog.querySelector('#daySummary').innerHTML=summaryFor(chosen);
+ dialog.querySelector('#accountNote').textContent=selector.value===''?'Общий прогноз включает резерв и строки без назначенного банка.':'Только назначения выбранного счёта. Ниже отдельно указаны суммы без банка по компании.';
+ const other=total(payments.filter(l=>!bound(l)&&!l.payer),cost);
+ dialog.querySelector('#accountTotals').innerHTML=finRows(['Банк и счёт','Остаток','Назначено','После выплат'],rows.map(a=>[a.name,cash(a.balance,a.cur),cash(needed(a),a.cur),cash(rnd(a.balance-needed(a)),a.cur)]))+
+ facts([['Баланс выбранных счетов',total(rows,a=>rub(a.balance,rates[a.cur]))],['После всех выплат',total(rows,a=>rub(a.balance-needed(a),rates[a.cur]))],['Без счёта списания по компании',other],['Резерв без банка по компании',b.reserve]])+
+ '<small>Для валютных ПП в демо банковские комиссии в RUB относятся на Альфа-Банк · 0112.</small>';
 }
 
 function deleteDraft(g){
  if(!isDraft(g))return notify('Удалить можно только черновик до передачи.');
  modal('Удалить черновик '+g.id+'?', '<p>Поручения и выгруженный XLSX станут недействительными. Счета вернутся в план на '+fmt(g.date)+' на весь неоплаченный остаток. История сохранится.</p>'+
-  finRows(['Счёт','В черновике','В плане после удаления'],g.rows.map(x=>[x.invoice,cash(x.amount,x.cur),cash(debt(by(x.rid)),x.cur)])),
+  finRows(['Счёт','В черновике','В плане после удаления'],g.rows.map(x=>[x.invoice,cash(x.amount,x.cur),cash(line(x.lid)?.part?line(x.lid).planAmount:debt(by(x.rid)),x.cur)])),
   'Удалить черновик',()=>{
    if(!isDraft(g)||g.rows.some(x=>x.payments?.length||x.doc1c||line(x.lid)?.reg!==g.id))throw Error('Состав изменился. Проверьте реестр.');
    logOrders(g,'Удалён черновик '+g.id,orderSnapshot(orders(g)),[],'ПП аннулированы. Счета освобождены.');
    g.withdrawn=true;g.draftRemoved=true;
    for(const x of g.rows){
     const l=line(x.lid),r=by(x.rid);
-    delete l.reg;delete l.planAmount;
-    l.amount=debt(r);
+    delete l.reg;l.amount=l.part?l.planAmount:debt(r);delete l.planAmount;
     if(l.amount<=0)db.lines=db.lines.filter(z=>z!==l);
     audit(r,'Анна Котова · Удалён черновик '+g.id+' · '+orderName(g,x)+' · Остаток '+cash(l.amount,r.cur));
    }
@@ -276,20 +280,23 @@ function draftArchive(){
  removed.map(g=>'<div class="bill"><b>'+E(g.id)+' · '+fmt(g.date)+'</b> · '+registerTotal(g.rows)+registerHistory(g)+'</div>').join('')+'</details>':'';
 }
 function assigned(b,d){
- const rows=db.lines.filter(l=>l.date===d&&operation(l)==='Оплата'&&bound(l));
+ const rows=db.lines.filter(l=>l.date===d&&debitLine(l));
  return b.accounts.map(a=>{
-  const needed=total(rows.filter(l=>payCur(bound(l))===a.cur&&bound(l).payer?.endsWith(a.name.slice(-4))),l=>{
+  const charges=rows.filter(l=>{return Planner.account(l)===a.name.slice(-4)});
+  const payments=total(charges,l=>Planner.value(l));
+  const fees=a.cur==='RUB'?total(rows.filter(l=>{
    const x=bound(l);
-   return (unfinished(x)?outstanding(x):0)+(a.cur==='RUB'&&!x.feePosted&&!x.deleted?bankFee(l):0);
-  });
-  return {...a,needed,rest:rnd(a.balance-needed)};
+   return !x?.feePosted&&!x?.feeCancelled&&!x?.deleted&&a.name.endsWith(payCur(x||model(l))==='RUB'?Planner.account(l):'0112');
+  }),bankFee):0;
+  const needed=rnd(payments+fees);
+  return {...a,needed,payments,fees,rest:rnd(a.balance-needed)};
  });
 }
 function deficits(b,d,g){
  if(b.missing)return [];
- const relevant=x=>!g||g.rows.some(y=>payCur(y)===x.cur&&y.payer?.endsWith(x.name.slice(-4)));
+ const relevant=x=>!g||g.rows.some(y=>payCur(y)===x.cur&&y.payer?.endsWith(x.name.slice(-4))||payCur(y)!=='RUB'&&bankFee(y)>0&&x.name.endsWith('0112'));
  const banks=assigned(b,d).filter(x=>relevant(x)&&x.rest<0);
- const warnings=banks.map(x=>x.name+' · '+x.cur+' · после ПП '+cash(x.rest,x.cur)+' · не хватает '+cash(-x.rest,x.cur));
+ const warnings=banks.map(x=>x.name+' · '+x.cur+' · после выплат '+cash(x.rest,x.cur)+' · не хватает '+cash(-x.rest,x.cur));
  for(const x of currencyBreakdown(b)){
   if(g&&!g.rows.some(y=>payCur(y)===x.c||x.c==='RUB'&&bankFee(y)>0))continue;
   if(x.rest==null)warnings.push(x.c+' · нет остатка по счёту');
@@ -306,7 +313,11 @@ function deficitBox(g){
 function confirmTransfer(g,a){
  const issue=sendIssue(g);
  if(issue)return openReg(g,issue);
- const warning=deficitBox(g),send=()=>a==='sendOrder'?sendOrder(g):exchange(a,g.id);
+ const warning=deficitBox(g),send=()=>{
+  const result=a==='sendOrder'?sendOrder(g):exchange(a,g.id);
+  if(warning)logOrders(g,'Подтверждена передача с предупреждением',[],[],dayData(g.date).missing?'Нет данных за '+fmt(g.date):deficits(dayData(g.date),g.date,g).join(' / '));
+  return result;
+ };
  if(!warning)return commitChange(send).then(next=>next()).catch(err=>{dialog.close();notify(err.message)});
  modal('Передать '+g.id+' '+(a==='sendOrder'?'в 1С':'по XLSX')+'?',warning+'<p>Продолжить передачу реестра на '+registerTotal(g.rows)+'?</p>','Отправить',send);
  cancelToDraft(g);
@@ -339,7 +350,7 @@ function exchange(a,id){
 function normalizePlans(){
  const kept=new Map();
  db.lines=db.lines.filter(l=>{
-  if(l.reg||!l.rid)return true;
+  if(l.reg||!l.rid||l.part)return true;
   const r=by(l.rid);
   if(!r)return true;
   if(kept.has(r.id)){
@@ -360,7 +371,7 @@ function normalizePlans(){
  }
 }
 
-const lines=()=>db.lines.filter(l=>l.date===date), route=()=>location.hash.slice(1)||'requests';
+const lines=()=>db.lines.filter(l=>!l.pending&&l.date===date), route=()=>location.hash.slice(1)||'requests';
 const model=l=>by(l.rid)||{id:'',company:l.title,cur:'RUB',amount:l.amount,comment:'',owner:'Финансы'};
 const base=l=>rub(l.amount,l.rate,l.nominal), cost=l=>rnd(base(l)+bankFee(l)), total=(ls,fn)=>rnd(ls.reduce((a,l)=>a+fn(l),0));
 const tag=(s,w=false)=>'<span class="tag '+(w?'warn':'')+'">'+E(s)+'</span>';
@@ -370,6 +381,7 @@ function field(t,k,v='',type='text',extra=''){return '<label>'+E(t)+'<input name
 function pick(t,k,xs,v){return '<label>'+E(t)+'<select name="'+k+'">'+opts(xs,v)+'</select></label>'}
 let savedState=localStorage.getItem(KEY);
 function save(){
+ Planner.sync();
  const json=JSON.stringify(db);
  localStorage.setItem(KEY,json);
  savedState=json;
@@ -414,7 +426,7 @@ function modal(title,body,ok,onSave){
 function go(hash){if(route()===hash)render();else location.hash=hash}
 function audit(r,text){if(r)r.history.unshift(new Date().toLocaleString('ru-RU')+' · '+text)}
 const requestStates=['Черновик','На согласовании','Зафиксировано','Из сделки','На доработке','Отклонена'];
-const approved=r=>r?.status==='Зафиксировано'||r?.status==='Из сделки'&&r.readiness==='Факт';
+const approved=r=>r?.status==='Зафиксировано'||r?.status==='Из сделки'&&r.readiness==='Факт'&&(!r.review||r.review==='approved');
 function state(l){return l.reg?(isDraft(reg(l.reg))?'В черновике':'Передано'):canTransfer(l)?'К оплате':'Заблокировано'}
 function actFile(r){return r?.actFile||r?.documents?.find(d=>d.origin==='Акт'||d.name.startsWith('Акт по счёту '))}
 function actLabel(r){return actFile(r)?'Есть':'Нет'}
@@ -492,7 +504,7 @@ function migrate(){
  db.labelsVersion=8;
 }
 function check(id,disabled=false){return '<input aria-label="Выбрать '+E(id)+'" data-select="'+E(id)+'" type="checkbox" '+(sel.has(id)?'checked ':'')+(disabled?'disabled':'')+'>'}
-function reqMatch(r,l){return (!q||[r.id,r.company,r.invoice,r.internal,r.deal].some(v=>String(v||'').toLowerCase().includes(q.toLowerCase())))&&(!who||(l?.owner||r.owner)===who)&&(!currency||r.cur===currency)&&(!status||(l?state(l):r.status)===status)&&(!urgent||urgencyOf(r)===urgent)&&(!due||(r.due&&r.due<=due))&&(!onlyOpen||(l?canTransfer(l):available(r)>0))}
+function reqMatch(r,l){return (!q||[r.id,r.company,r.invoice,r.internal,r.deal,l?.planNo].some(v=>String(v||'').toLowerCase().includes(q.toLowerCase())))&&(!who||(l?.owner||r.owner)===who)&&(!currency||r.cur===currency)&&(!status||(l?state(l):r.status)===status)&&(!urgent||urgencyOf(r)===urgent)&&(!due||(r.due&&r.due<=due))&&(!onlyOpen||(l?canTransfer(l):available(r)>0))}
 function filterBar(plan){return '<div class="filters"><input aria-label="Поиск" id="search" type="search" placeholder="Поиск" value="'+E(q)+'"><select aria-label="Ответственный" id="who">'+opts([...new Set([...db.requests.map(r=>r.owner),...db.lines.map(l=>l.owner)])],who,'Все ответственные')+'</select><select id="cur" aria-label="Валюта">'+opts(currencies,currency,'Все валюты')+'</select><select aria-label="Статус" id="status">'+opts(plan?['К оплате','Заблокировано','В черновике','Передано']:requestStates,status,plan?'Статус плана':'Статус заявки')+'</select><label>Оплата до <input type="date" id="due" value="'+E(due)+'"></label><select id="urg" aria-label="Срочность">'+opts(urgencyLabels,urgent,'Любая срочность')+'</select><label><input id="openOnly" type="checkbox" '+(onlyOpen?'checked':'')+'> Есть остаток</label></div>'}
 // Денежные доли округляются до суммирования. Курсы задаются за номинал.
 function scaled(value){
@@ -507,9 +519,36 @@ function rub(amount,rate,nominal=1){
  const den=b*s*BigInt(nominal),num=a*r*100n;
  return Math.sign(amount)*Number((num*2n+den)/(den*2n))/100;
 }
-const oldDay='2026-12-02',demoEnd='2026-12-16';
-const rates={RUB:1,CNY:12.4,USD:86,GEL:32,EUR:93};
-const holdings=[['Альфа-Банк · 0112','RUB',1828200],['ВТБ · 0374','RUB',250000],['ВТБ · 1120','CNY',10000],['ВТБ · 1121','USD',4000],['ВТБ · 1122','GEL',1900],['ВТБ · 1123','EUR',1000]];
+const oldDay='2026-12-02',demoEnd='2027-03-31';
+const rates={RUB:1,CNY:12.4,USD:86,GEL:32,EUR:93,TRY:2,INR:1.05};
+// Учебные котировки. У каждой записи есть своя дата и номинал.
+const quotes=[{date:DAY,values:rates},{date:'2026-12-02',values:{...rates,USD:85,EUR:92}}];
+function manualQuote(cur,asOf){
+ if(cur==='RUB')return {rate:1,nominal:1,rateDate:asOf};
+ const row=quotes.find(x=>x.date<=asOf&&x.values[cur]>0);
+ return row?{rate:row.values[cur],nominal:1,rateDate:row.date}:null;
+}
+function planSource(r){
+ const known=r.cur==='RUB'||(r.rate>0&&(r.source!=='Ручная'||r.rateDate||r.rate!==1));
+ if(!known)return r.source==='Ручная'?manualQuote(r.cur,r.createdAt||DAY):null;
+ return {rate:r.cur==='RUB'?1:r.rate,nominal:r.nominal||1,rateDate:r.rateDate||r.docDate||r.createdAt||DAY};
+}
+function dailyLines(){
+ const unique=new Map();
+ for(const l of lines()){
+  const key=l.part||l.planNo?l.id:l.rid||l.id,old=unique.get(key);
+  if(!old||bound(old)?.final)unique.set(key,l);
+ }
+ return [...unique.values()];
+}
+function previousPlans(l){
+ if(!l.rid)return '';
+ return lines().filter(a=>a!==l&&a.rid===l.rid&&bound(a)?.final).map(a=>'<small>Ранее '+btn(a.reg,'reg',a.reg,'link')+' · оплачено '+cash(bound(a).paid,model(a).cur)+'</small>').join('');
+}
+function planAllowed(l){return !l.rid||eligible(by(l.rid))||l.reg&&!isDraft(reg(l.reg))}
+function debitLine(l){return operation(l)!=='Резерв'&&planAllowed(l)}
+
+const holdings=[['Альфа-Банк · 0112','RUB',1828200],['ВТБ · 0374','RUB',250000],['ВТБ · 1120','CNY',10000],['ВТБ · 1121','USD',4000],['ВТБ · 1122','GEL',1900],['ВТБ · 1123','EUR',1000],['Альфа-Банк · 0941','RUB',200000],['ВТБ · 1124','TRY',0],['ВТБ · 1125','INR',0]];
 const showSum=n=>Number.isFinite(n)?cash(n):'Не рассчитано';
 const bound=x=>x.reg&&reg(x.reg)?.rows.find(y=>y.lid===x.id);
 function remainingLine(l){
@@ -517,9 +556,9 @@ function remainingLine(l){
  return x?(x.final?0:Math.max(0,rnd(x.amount-x.paid))):l.amount;
 }
 function planned(d){
- const ls=db.lines.filter(l=>l.date===d),pay=ls.filter(l=>operation(l)==='Оплата');
+ const ls=db.lines.filter(l=>l.date===d),pay=ls.filter(debitLine);
  const reserve=total(ls.filter(l=>operation(l)==='Резерв'),cost);
- const fees=total(pay,l=>bound(l)?.feePosted||bound(l)?.deleted?0:bankFee(l));
+ const fees=total(pay,l=>bound(l)?.feePosted||bound(l)?.feeCancelled||bound(l)?.deleted?0:bankFee(l));
  const unpaid=total(pay,l=>bound(l)&&payCur(bound(l))==='RUB'&&!bound(l).final?outstanding(bound(l)):rub(remainingLine(l),l.rate,l.nominal));
  const byCur={RUB:rnd(reserve+fees)};
  for(const l of pay){
@@ -542,7 +581,7 @@ function dayData(d=date){
  const payments=[...ops.values()];
  for(const x of flat())if(x.feePosted&&x.fee&&x.feePosted<=DAY)payments.push({cur:'RUB',date:x.feePosted,actual:x.fee,payer:x.payer});
  const accounts=holdings.map(([name,cur,value],i)=>{
-  const accepts=p=>p.cur===cur&&(cur!=='RUB'||(p.payer?.includes('0374')?1:0)===i);
+  const accepts=p=>p.cur===cur&&(cur!=='RUB'||(p.payer?.endsWith('0374')?'0374':p.payer?.endsWith('0941')?'0941':'0112')===name.slice(-4));
   const spent=pred=>total(payments.filter(p=>accepts(p)&&pred(p)),p=>p.actual);
   const before=spent(p=>p.date<d),out=rnd(spent(p=>p.date===d)+(first&&!i?350000:0));
   const opening=rnd(value+(first&&!i?350000:0)+(future&&!i?480000:0)-before);
@@ -551,10 +590,10 @@ function dayData(d=date){
  });
  const sum=field=>total(accounts,a=>rub(a[field],rates[a.cur]));
  const opening=sum('opening'),income=sum('income'),out=sum('out'),balance=sum('balance');
- let basis=balance,expected=d===DAY?20000:0;
+ let basis=balance,expected=Planner.income(d);
  if(future){
-  basis=rnd(balance+20000);
-  accounts[0].balance=rnd(accounts[0].balance+20000);
+  basis=balance;
+  for(const a of accounts){const add=Planner.priorIncome(a.name.slice(-4),d);a.balance=rnd(a.balance+add);basis=rnd(basis+rub(add,rates[a.cur]))}
   for(const prev of new Set(db.lines.map(l=>l.date).filter(k=>k>=DAY&&k<d))){
    basis=rnd(basis-planned(prev).expense);
    const prior=assigned({accounts},prev);
@@ -563,7 +602,7 @@ function dayData(d=date){
  }
  const free=rnd(basis-plan.reserve),after=rnd(free-plan.expense);
  return {...plan,accounts,opening:future?basis:opening,income:future?null:income,out:future?null:out,
-  balance:future?null:balance,expected,plannedIn:d===DAY?500000:0,free,after,forecast:rnd(after+expected),
+  balance:future?null:balance,expected,plannedIn:expected+(future?0:income),free,after,forecast:rnd(after+expected),
   future,past,state:future?'Прогноз':past?'Скорректирован':'Открыт'};
 }
 function currencyBreakdown(b){
@@ -589,15 +628,29 @@ function financeModal(title,body){
  modal(title,body);
  dialog.scrollTop=0;
 }
+function accountSlice(b,a){
+ const value=n=>rub(n,rates[a.cur]);
+ const incoming=a.name.endsWith('0112'),after=value(a.rest);
+ const expected=Planner.income(date,a.name.slice(-4));
+ return {...b,accounts:[a],byCur:{[a.cur]:a.needed},opening:value(b.future?a.balance:a.opening),
+  balance:b.future?null:value(a.balance),income:b.future?null:value(a.income),out:b.future?null:value(a.out),
+  expected,plannedIn:expected+(b.future?0:a.income),reserve:0,free:value(a.balance),unpaid:value(a.payments),fees:a.fees,
+  after,forecast:rnd(after+expected)};
+}
+function summaryFor(b){
+ return facts([[b.future?'Прогноз на начало':'На начало дня',b.opening],['План прихода',b.plannedIn],['Осталось получить',b.expected],
+  ...b.future?[]:[['Факт прихода',b.income],['Факт расхода',b.out],['Баланс 1С',b.balance]],
+  ['Осталось оплатить без комиссии',b.unpaid],['Ожидаемые комиссии',b.fees],['Резерв',b.reserve],
+  ['Доступно с учётом резерва',showSum(b.free)],['После оплат',showSum(b.after)],['Прогноз на конец',showSum(b.forecast)]])+
+  (b.missing?'':'<h3>Валюта списания</h3>'+finRows(['Валюта','Баланс','Потребность','После оплат'],currencyBreakdown(b).map(x=>[x.c,x.balance==null?'Нет данных':cash(x.balance,x.c),cash(x.need,x.c),x.rest==null?'Не рассчитано':cash(x.rest,x.c)])));
+}
 function showDay(){
  const b=dayData();
- const details=b.missing?'<p class="note">Нет данных за выбранную дату. Зависимые итоги не рассчитаны. Учебный период 02–16.12.2026.</p>':
- '<p class="dataCaption">ЛТГФ · '+b.state+' · '+(b.future?'Прогноз на основе данных 09.12':'Демо · монитор финансиста и выписки · 09.12, 14:35 МСК')+'</p>'+
- facts([[b.future?'Прогноз на начало':'На начало дня',b.opening],['План прихода',b.plannedIn],['Осталось получить',b.expected],...b.future?[]:[['Факт прихода',b.income],['Факт расхода',b.out],['Баланс 1С',b.balance]]]);
- financeModal('Параметры дня · '+fmt(date),details+facts([['Осталось оплатить без комиссии',b.unpaid],['Ожидаемые комиссии',b.fees],['Резерв',b.reserve],['Доступно с учётом резерва',showSum(b.free)],['После оплат',showSum(b.after)],['Прогноз на конец',showSum(b.forecast)]])+
- (!b.missing&&!b.future?'<h3>Валюта списания</h3>'+finRows(['Валюта','Баланс','Потребность','После оплат'],currencyBreakdown(b).map(x=>[x.c,x.balance==null?'Нет данных':cash(x.balance,x.c),cash(x.need,x.c),x.rest==null?'Не рассчитано':cash(x.rest,x.c)]))+
- '<small>Суммы по валютам включают резерв и комиссии. Общий прогноз в RUB использует курсы плана.</small>'+accountView(b):'')+
- '<p class="dataCaption">План прихода — платёжный календарь. Факт уже учтён в балансе. Фильтры списка не влияют на итоги.</p>'+actionsDay());
+ const details=b.missing?'<p class="note">Нет данных за выбранную дату. Зависимые итоги не рассчитаны. Учебный период 02.12.2026–31.03.2027.</p>':
+ '<p class="dataCaption">ЛТГФ · '+b.state+' · '+(b.future?'Прогноз на основе данных 09.12':'Демо · монитор финансиста и выписки · 09.12, 14:35 МСК')+'</p>';
+ financeModal('Параметры дня · '+fmt(date),details+(b.missing?'':accountView(b).replace('<div id="accountTotals"></div>',''))+
+  '<p id="accountNote"></p><div id="daySummary">'+summaryFor(b)+'</div><div id="accountTotals"></div>'+
+  '<p class="dataCaption">План прихода — платёжный календарь. Факт уже учтён в балансе. Фильтры списка не влияют на итоги.</p>'+actionsDay());
  const selector=dialog.querySelector('#accountView');
  if(selector){selector.onchange=()=>updateAccounts(b,selector);updateAccounts(b,selector)}
 }
@@ -605,15 +658,27 @@ function showVersions(key=''){
  const focus=key||(date>=oldDay&&date<DAY?date:oldDay);
  const history=Array.from({length:7},(_,i)=>'2026-12-0'+(2+i));
  const v=dayData(focus),changed=focus===oldDay;
- const diff=350000-300000;
- const oldOpen=v.opening+(changed?0:diff),oldOut=v.out-(changed?diff:0);
+ const versions=[['При закрытии',300000],['09.12 · 10:15',320000],['Актуально · 14:32',350000]];
+ const values=i=>{
+  const diff=versions[2][1]-versions[i][1];
+  return [v.opening+(changed?0:diff),v.income,v.out-(changed?diff:0),v.balance+diff];
+ };
+ function compare(){
+  const from=+dialog.querySelector('[name=versionA]').value,to=+dialog.querySelector('[name=versionB]').value;
+  const left=values(from),right=values(to);
+  dialog.querySelector('#comparison').innerHTML=finRows(['Показатель',versions[from][0],versions[to][0],'Разница'],
+   ['Начало дня','Приход','Списания','Конец дня'].map((label,i)=>[label,cash(left[i]),cash(right[i]),cash(rnd(right[i]-left[i]))]))+
+   '<p>ПП № 4521 · '+cash(versions[from][1])+' → '+cash(versions[to][1])+' · изменение списания '+cash(versions[to][1]-versions[from][1])+'</p>';
+ }
+ const choice=(name,title,i)=>'<label>'+title+'<select name="'+name+'">'+versions.map(([text],n)=>'<option value="'+n+'" '+(n===i?'selected':'')+'>'+text+'</option>').join('')+'</select></label>';
  financeModal('История корректировок','<p class="dataCaption">ЛТГФ · учебная история за 02–08.12.2026 · актуальная версия от 09.12, 14:32 МСК</p>'+
  '<div class="actions dates">'+history.map(k=>btn(fmt(k).slice(0,5),'versions',k,k===focus?'primary':'')).join('')+'</div>'+
  '<h3>'+fmt(focus)+' · '+(changed?'Изменено списание':'Изменился входящий остаток')+'</h3>'+
- finRows(['Показатель','При закрытии','Актуально','Разница'],[['Начало дня',oldOpen,v.opening],['Приход',v.income,v.income],['Списания',oldOut,v.out],['Конец дня',v.balance+diff,v.balance]].map(([label,a,b])=>[label,cash(a),cash(b),cash(rnd(b-a))]))+
+ '<div class="fields">'+choice('versionA','Сравнить',0)+choice('versionB','С версией',2)+'</div><div id="comparison" aria-live="polite"></div>'+
  '<h3>Причина изменения</h3><p>1С · бухгалтерия · ПП № 4521 от 02.12.2026 · Альфа-Банк, 0112</p><p>Исправлено списание с 300 000 ₽ до 350 000 ₽. Остатки меньше на 50 000 ₽ с 02.12. Исходный план и прогноз сохранены.</p>'+
  '<small>По счёту № 884-К изменён только курс сделки с 90 до 92 ₽ за USD. Списание осталось прежним. Изменение денег — 0 ₽.</small>'+
  '<div class="actions dayFoot">'+btn('Открыть '+fmt(focus),'jumpDay',focus)+btn('К плану 09.12','jumpDay',DAY)+btn('Сверить с 1С','reconcile',focus)+'</div>');
+ dialog.querySelector('form').onchange=compare;compare();
 }
 function showReconcile(d=date){
  const b=dayData(d);
@@ -770,11 +835,11 @@ let showCurrencies=false;
 const selections=new Map();
 
 function invoiceTable(plan){
- const headers=['','Заявка','Контрагент','Сделка','Счёт на оплату','Документы','К оплате','Оплата до',plan?'Статус плана':'Статус заявки','Статус оплаты',''];
+ const headers=['',plan?'№ заявки':'Заявка','Контрагент','Сделка','Счёт на оплату','Документы','К оплате','Оплата до',plan?'Статус плана':'Статус заявки','Статус оплаты',''];
  const codes=plan&&showCurrencies?currencies:[];
  headers.splice(8,0,...codes.map(c=>'Расход, '+c));
  if(!plan)headers[6]='Сумма';
- const data=plan?lines().filter(l=>reqMatch(model(l),l)).map(l=>[model(l),l]):db.requests.filter(r=>reqMatch(r)).map(r=>[r,null]);
+ const data=plan?dailyLines().filter(l=>reqMatch(model(l),l)).map(l=>[model(l),l]):db.requests.filter(r=>reqMatch(r)).map(r=>[r,null]);
  const rows=data.map(([r,l])=>{
   const id=l?.id||r.id,disable=plan?!canTransfer(l):available(r)<=0&&r.status!=='На согласовании';
   const submitted=l&&currentRow(l),bank=submitted?submitted.bank:bankOf(r);
@@ -786,7 +851,7 @@ function invoiceTable(plan){
   const notes=[r.comment,l?.note].filter(Boolean).join(' / ');
   const cells=[
    check(id,disable),
-   (r.id?btn(r.id,'detail',r.id,'link'):'—')+(r.urgent?'<small class="urgent">Срочный платёж</small>':'')+(l?.reg?'<small>'+btn(l.reg,'reg',l.reg,'link')+'</small>':orderNotice(r)),
+   (l?.planNo?Planner.link(l)+'<small>'+fmt(l.date)+'</small>':'')+(r.id?btn(r.id,'detail',r.id,'link'):'—')+(r.urgent?'<small class="urgent">Срочный платёж</small>':'')+(l?.reg?'<small>'+btn(l.reg,'reg',l.reg,'link')+'</small>':orderNotice(r))+(l?previousPlans(l):Planner.references(r)),
    '<b>'+E(r.company)+'</b><small>'+residence(r)+(payCur(r)!==r.cur?' · ПП в RUB':'')+'</small>'+subrow('Ответственный',who)+(notes?subrow('Комментарий',notes):''),
    dealLink(r)+subrow('Номер счёта',r.internal)+subrow('Готовность счёта',r.readiness),
    E(r.invoice||'—')+subrow('Дата счёта',fmt(r.docDate))+(submitted?'<small>'+E(bankLabel)+'</small>':r.id?'<small>'+btn(bankLabel,'bank',r.id,'link')+'</small>':''),
@@ -794,7 +859,7 @@ function invoiceTable(plan){
    '<b>'+cash(amount,r.cur)+'</b>'+(l?(r.cur!=='RUB'?'<small>'+cash(base(l))+'</small>':'')+(bankFee(l)?more('Банковская комиссия',cash(bankFee(l))):'')+(ltRate(l)!=null?more('Ставка ЛТТК',ltRate(l)+' %')+more('Комиссия ЛТТК',cash(ltCommission(l)))+more('Долг ЛТГФ',cash(ltDebt(l))):''):more('Доступно',cash(available(r),r.cur))),
    deadline(r),
    ...codes.map(c=>c==='RUB'?cash(base(l)):r.cur===c?cash(amount,c):'—'),
-   tag(st,st==='Заблокировано'||st==='На согласовании')+(l?subrow('Тип операции',operation(l)):''),
+   tag(st,st==='Заблокировано'||st==='На согласовании')+(!l&&r.review?'<small>'+Planner.reviewLabel(r)+'</small>':'')+(l?subrow('Тип операции',operation(l)):''),
    E(paymentState(r)),btn(l?.reg?'Открыть':'Изменить',l?.reg?'reg':plan?'editLine':'edit',l?.reg||id,'link')
   ];
   const fields={'Ответственный':who,'Создатель':r.author,'Номер счёта':r.internal,'Готовность счёта':r.readiness,
@@ -821,6 +886,7 @@ function table(h,rows,extra=[]){
   const widths=[7,8,12,9,10,10,11,10,17,6];
   area.querySelectorAll('th').forEach((el,i)=>el.style.width=widths[i]+'%');
  }
+ if(h[0]===''&&h.includes('Статус заявки'))area.querySelector('.columnBar').insertAdjacentHTML('beforeend',btn('Выбрать видимые','pickVisible','','link'));
  area.dataset.extra=JSON.stringify(extra);
  for(const row of area.querySelectorAll('tbody tr')){
   const data=JSON.parse(row.dataset.fields||'{}');
@@ -857,9 +923,15 @@ function mountTables(root){
     tr.hidden=![...f].every(([key,t])=>match(obj,key,t));
     if(!tr.hidden)n++;
     const chk=tr.querySelector('[data-select]');
-    if(clear&&chk)chk.checked=false;
+    if(clear&&chk&&scope!=='requests')chk.checked=false;
    }
-   if(clear&&scope&&sel.size){sel.clear();render();return}
+   const pickAll=area.querySelector('[data-action=pickVisible]');
+   if(pickAll){
+    const visible=entries.filter(([tr])=>!tr.hidden).map(([tr])=>tr.querySelector('[data-select]:enabled')).filter(Boolean);
+    pickAll.disabled=!visible.length;
+    pickAll.textContent=visible.length&&visible.every(el=>sel.has(el.dataset.select))?'Снять видимые':'Выбрать видимые';
+   }
+   if(clear&&scope&&scope!=='requests'&&sel.size){sel.clear();render();return}
    area.querySelector('.empty').hidden=!!n;
    area.querySelector('.count').textContent='Строки · '+n+' из '+entries.length;
    area.querySelector('.chips').innerHTML=[...f].map(([k,t])=>'<button type="button" data-clear="'+E(k)+'">'+E(k)+' · '+E(t.text||t.values?.join(', ')||[t.min||'…',t.max||'…'].join(' – '))+' ×</button>').join('');
@@ -899,7 +971,7 @@ function mountTables(root){
    if(b.dataset.clear){f.delete(b.dataset.clear);apply(true)}
    if(b.matches('.clearAll')){
     f.clear();
-    if(scope){q=who=currency=status=due=urgent='';onlyOpen=false;sel.clear();render()}else apply();
+    if(scope){q=who=currency=status=due=urgent='';onlyOpen=false;if(scope!=='requests')sel.clear();render()}else apply();
    }
   });
   apply();
@@ -915,14 +987,17 @@ function render(){
 }
 function draw(){
  const p=route()==='plan',regs=route()==='registers';
- nav.innerHTML='<a href="#requests" class="'+(!regs?'active':'')+'">Заявки на оплату</a><a href="#registers" class="'+(regs?'active':'')+'">Реестры на оплату</a>';
+ const cal=route()==='calendar',title='Запланированные заявки на оплату';
+ nav.innerHTML=[['requests','Входящие',!p&&!regs&&!cal],['calendar','Платёжный календарь',cal],['plan',title+' и реестр ПП',p||regs]].map(([key,name,on])=>'<a href="#'+key+'" class="'+(on?'active':'')+'">'+name+'</a>').join('');
+ if(cal){Planner.draw();return}
  if(route().startsWith('deal/')){view.innerHTML=dealPage();return}
- view.innerHTML='<div class="top"><h1>'+(regs?'Реестры на оплату':'Заявки на оплату')+'</h1><div class="actions">'+(regs?btn('Реестр счетов','plan'):p?btn('Скачать реестр счетов','export')+btn('Параметры дня','balance'):btn('Создать заявку','create','','primary'))+'</div></div>'+(regs?'<section class="panel">'+registers()+'</section>'+draftArchive():'<div class="bar"><div class="switch">'+btn('Входящие','requests','',p?'':'on')+btn('Реестр счетов','plan','',p?'on':'')+'</div>'+(p?'<label>Дата плана <input id="day" type="date" value="'+date+'"></label>':'')+'</div>'+(p?metrics():'')+'<section class="panel"><div class="bar"><h2>'+(p?'Счета на '+fmt(date):'Входящие заявки')+'</h2><div class="actions">'+(p?btn(showCurrencies?'Свернуть валюты':'Валютные колонки','columns')+btn('Добавить расход','extra')+btn('Подготовить реестр'+(sel.size?' ('+sel.size+')':''),'prepare','','primary'):btn('Согласовать выбранные','approve')+btn('Добавить в план','add','','primary'))+'</div></div>'+(p?appendExample():'')+filterBar(p)+(p?planTable():incoming())+'</section>');
+ const tabs='<div class="bar planTabs"><div class="switch">'+btn('Запланированные заявки','plan','',p?'on':'')+btn('Реестр ПП','registers','',regs?'on':'')+'</div>'+(p?'<label>Дата плана <input id="day" type="date" value="'+date+'"></label>':'')+'</div>';
+ view.innerHTML='<div class="top"><h1>'+(regs?'Реестр ПП':p?title:'Входящие заявки на оплату')+'</h1><div class="actions">'+(regs?'':p?btn('Скачать план','export')+btn('Параметры дня','balance'):btn('Создать заявку','create','','primary'))+'</div></div>'+((p||regs)?tabs:'')+(regs?'<section class="panel">'+registers()+'</section>'+draftArchive():(p?metrics()+Planner.summary(date):'')+'<section class="panel"><div class="bar"><h2>'+(p?'Заявки на '+fmt(date):'Входящие заявки')+'</h2><div class="actions">'+(p?btn(showCurrencies?'Свернуть валюты':'Валютные колонки','columns')+btn('Добавить расход','extra')+btn('Подготовить реестр'+(sel.size?' ('+sel.size+')':''),'prepare','','primary'):btn('Согласовать выбранные','approve')+btn('Добавить в план'+(sel.size?' ('+sel.size+')':''),'add','','primary')+(sel.size?btn('Снять выбор','resetPicked','','link'):''))+'</div></div>'+(p?appendExample():'')+filterBar(p)+(p?planTable():incoming())+'</section>');
 }
 const num=(t,k,n,max)=>field(t,k,n,'number','required min="0.01" step="0.01" '+(max!==undefined?'max="'+max+'"':''));
 const zero=(t,k,n)=>field(t,k,n,'number','required min="0" step="0.01"');
 function editRequest(r){
- const fresh=!r;r=r||{author:'А. Котова',createdAt:new Date().toLocaleDateString('sv-SE'),plannedPayment:false,id:requestNumber(Math.max(1263,...db.requests.filter(x=>/^LT\d+PR$/.test(x.id)).map(x=>+x.id.slice(2,-2)))+1),source:'Ручная',owner:'А. Котова',cur:'RUB',amount:1,rate:1,status:'На согласовании',docDate:date,due:date,history:[],act:'Ожидается'};
+ const fresh=!r;r=r||{author:'А. Котова',createdAt:DAY,plannedPayment:false,id:requestNumber(Math.max(1263,...db.requests.filter(x=>/^LT\d+PR$/.test(x.id)).map(x=>+x.id.slice(2,-2)))+1),source:'Ручная',owner:'А. Котова',cur:'RUB',amount:1,rate:1,status:'На согласовании',docDate:date,due:date,history:[],act:'Ожидается'};
  const can=fresh||(r.source==='Ручная'&&r.status!=='Зафиксировано'&&!spent(r.id));
  modal(fresh?'Создать заявку':'Редактировать · '+r.id,'<h3>Данные заявки</h3><fieldset class="fields" '+(can?'':'disabled')+'>'+field('Контрагент','company',r.company,'text','required list="companies"')+'<datalist id="companies">'+opts(contractors.map(c=>c.name))+'</datalist>'+field('Счёт на оплату','invoice',r.invoice)+field('Договор','contract',r.contract)+field('Дата счёта','docDate',r.docDate,'date')+field('Оплата до','due',r.due,'date','required')+num('Сумма','amount',r.amount)+pick('Валюта','cur',currencies,r.cur)+field('Комментарий','comment',r.comment)+field('Документы заявки','attachment','','file','multiple')+'</fieldset>'+(!fresh?docLinks(r):'')+'<div id="requestBank"></div><h3>Обработка финансистом</h3><div class="fields">'+field('Ответственный','owner',r.owner,'text','required')+'<fieldset class="fields" '+(activeOrder(r)?'disabled':'')+'>'+pick('Резидентство','residence',['Резидент','Нерезидент'],residence(r))+pick('НДС по документу','vat',['Без НДС','0','5','7','10','20','22'],String(vatRate(r)))+field('Дата договора','contractDate',r.contractDate||'2026-12-01','date','required')+field('Основание платежа','basis',r.basis||r.comment||'Оплата услуг')+(r.deal?pick('Готовность счёта','readiness',['План','Факт'],r.readiness):'')+'</fieldset>'+field('Файл акта','actFile','','file')+ '<label>Акт · '+actLabel(r)+(actFile(r)?'<span><input type="checkbox" name="removeAct"> Убрать акт</span>':'')+'</label>'+pick('Статус заявки','status',fresh?['На согласовании']:r.source==='Из сделки'||spent(r.id)>0&&r.status==='Зафиксировано'?[r.status]:requestStates.filter(s=>s!=='Из сделки'),r.status)+field('Причина','note',r.note)+pick('Срочность','urgent',urgencyLabels,urgencyOf(r))+'</div>','Сохранить',async (v,data)=>{
  if(['На доработке','Отклонена'].includes(v.status)&&!v.note.trim())throw Error('Укажите причину решения.');
@@ -934,6 +1009,11 @@ function editRequest(r){
  }
  if(can){
   if(spent(r.id)>0&&(+v.amount!==r.amount||r.cur!==v.cur||r.invoice!==v.invoice||r.docDate!==v.docDate||r.company!==v.company.trim()))throw Error('Сначала исключите счёт из плана до передачи.');
+  if(fresh||r.cur!==v.cur||!planSource(r)){
+   const quote=manualQuote(v.cur,r.createdAt||DAY);
+   if(!quote)throw Error('Нет курса на дату заявки. Проверьте валюту и дату.');
+   Object.assign(r,quote);
+  }
   const files=await Promise.all(data.getAll('attachment').filter(f=>f.size).map(fileData));
   if(r.company!==v.company.trim()||r.cur!==v.cur)delete r.bankNumber;
   Object.assign(r,{company:v.company.trim(),contract:v.contract.trim(),invoice:v.invoice,docDate:v.docDate,due:v.due,amount:+v.amount,cur:v.cur,comment:v.comment,documents:[...(r.documents||[]),...files]});
@@ -983,27 +1063,60 @@ function sourceDetails(r){
 }
 function detail(r){
  const allocations=db.regs.filter(g=>!g.withdrawn&&g.rows.some(x=>x.rid===r.id));const onPlan=db.lines.filter(x=>x.rid===r.id&&!x.reg);
- modal(r.id+' · '+r.company,'<p>'+E(r.source)+' · '+dealLink(r)+' · '+E(r.contract||'Без договора')+'</p><p>Номер счёта '+E(r.internal||'—')+' · Счёт на оплату '+E(r.invoice||'—')+' · '+fmt(r.docDate)+'</p><p>Сумма <b>'+cash(r.amount,r.cur)+'</b> · Оплачено <b>'+cash(paid(r.id),r.cur)+'</b> · Остаток <b>'+cash(r.amount-paid(r.id),r.cur)+'</b></p><p>'+E(r.comment)+' '+E(r.note||'')+'</p>'+paymentSummary(r)+'<div class="bankBlock"><div class="bar"><b>Банк получателя</b>'+btn('Выбрать банк','bank',r.id,'link')+'</div>'+bankInfo(bankOf(r))+'</div>'+sourceDetails(r)+'<div class="actions">'+btn('Редактировать заявку','edit',r.id)+(available(r)>0?btn('Добавить в план','addOne',r.id):'')+'</div><h3>План и реестры</h3>'+onPlan.map(l=>'<p>'+fmt(l.date)+' · '+cash(l.amount,r.cur)+' · '+btn('Редактировать строку','editLine',l.id,'link')+'</p>').join('')+allocations.map(g=>'<p>'+btn(g.id,'reg',g.id,'link')+' · '+fmt(g.date)+' · '+g.rows.filter(x=>x.rid===r.id).map(x=>E(orderName(g,x))+' · '+cash(x.amount,x.cur)+(x.bankSent?' · Отправлено в банк':'')+(x.doc1c?' · '+E(x.doc1c)+' от '+fmt(x.doc1cDate):'')).join(', ')+'</p>'+paymentList(g.rows.filter(x=>x.rid===r.id))).join('')+(!onPlan.length&&!allocations.length?'<p>Пока нет строк плана</p>':'')+'<h3>История заявки</h3><div class="history">'+(r.history.map(h=>'<p>'+E(h)+'</p>').join('')||'Заявка создана')+'</div>');
+ modal(r.id+' · '+r.company,'<p>'+E(r.source)+' · '+dealLink(r)+' · '+E(r.contract||'Без договора')+'</p><p>Номер счёта '+E(r.internal||'—')+' · Счёт на оплату '+E(r.invoice||'—')+' · '+fmt(r.docDate)+'</p><p>Сумма <b>'+cash(r.amount,r.cur)+'</b> · Оплачено <b>'+cash(paid(r.id),r.cur)+'</b> · Остаток <b>'+cash(r.amount-paid(r.id),r.cur)+'</b></p><p>'+E(r.comment)+' '+E(r.note||'')+'</p>'+paymentSummary(r)+'<div class="bankBlock"><div class="bar"><b>Банк получателя</b>'+btn('Выбрать банк','bank',r.id,'link')+'</div>'+bankInfo(bankOf(r))+'</div>'+sourceDetails(r)+'<div class="actions">'+btn('Редактировать заявку','edit',r.id)+(available(r)>0?btn('Добавить в план','addOne',r.id):'')+'</div>'+Planner.reviewButton(r)+'<h3>План и реестры</h3>'+onPlan.map(l=>'<p>'+fmt(l.date)+' · '+cash(l.amount,r.cur)+' · '+Planner.link(l)+'</p>').join('')+allocations.map(g=>'<p>'+btn(g.id,'reg',g.id,'link')+' · '+fmt(g.date)+' · '+g.rows.filter(x=>x.rid===r.id).map(x=>E(orderName(g,x))+' · '+cash(x.amount,x.cur)+(x.bankSent?' · Отправлено в банк':'')+(x.doc1c?' · '+E(x.doc1c)+' от '+fmt(x.doc1cDate):'')).join(', ')+'</p>'+paymentList(g.rows.filter(x=>x.rid===r.id))).join('')+(!onPlan.length&&!allocations.length?'<p>Пока нет строк плана</p>':'')+'<h3>История заявки</h3><div class="history">'+(r.history.map(h=>'<p>'+E(h)+'</p>').join('')||'Заявка создана')+'</div>');
 }
 function fileLink(f){return f?'<a download="'+E(f.name)+'" href="'+E(f.data)+'">'+E(f.name)+'</a>':''}
 function paymentList(rows){return rows.flatMap(x=>(x.payments||[]).map(p=>'<p>Оплата из 1С № '+E(p.no)+' · '+fmt(p.date)+' · '+cash(p.amount,x.cur)+' '+fileLink(p.file)+'</p>')).join('')}
 function editLine(l,r){
- const fresh=!l,extra=!r&&!l?.rid;r=r||model(l||{title:'',amount:0});const max=extra?undefined:debt(r);
+ const fresh=!l,extra=!r&&!l?.rid;r=r||model(l||{title:'',amount:0});const max=extra?undefined:l?.part?l.amount:debt(r);
  if(!extra&&blockReason(r))return notify(blockReason(r));
- l=l||{id:uid(),rid:r.id,date,amount:max||1,rate:r.rate||1,owner:r.owner,operation:extra?'Резерв':'Оплата',act:r.act||'Не требуется',actDate:r.actDate||'',note:'',fee:0};
+ if(fresh&&!extra&&available(r)<=0)return notify('Счёт уже в работе или нет доступного остатка.');
+ if(fresh&&!extra&&!planSource(r))return notify('Нет курса на дату заявки.');
+ l=l||{id:uid(),rid:r.id,date:date<db.calendar.today?db.calendar.today:date,amount:max||1,...(extra?{rate:1,nominal:1,rateDate:date}:planSource(r)),owner:r.owner,operation:extra?'Резерв':'Оплата',act:r.act||'Не требуется',actDate:r.actDate||'',note:'',fee:0};
  if(l.reg)return openReg(reg(l.reg));
- modal(fresh?(extra?'Добавить расход':'Добавить в план · '+r.id):'Строка плана · '+r.company,'<h3>'+E(r.company||'Операция без заявки')+'</h3><div class="fields">'+(extra?field('Наименование операции','title',l.title,'text','required'):'')+field('Дата плана','date',l.date,'date','required')+pick('Тип операции','operation',extra?operations:['Оплата','ЛТТК'],operation(l))+(extra?num('Сумма расхода, RUB','amount',l.amount):'<label>Весь неоплаченный остаток<input readonly value="'+cash(max,r.cur)+'"></label>')+field('Курс за номинал','rate',l.rate,'number','required min="0.00000001" step="any"')+field('Номинал','nominal',l.nominal||1,'number','required min="1" step="1"')+field('Дата курса','rateDate',l.rateDate||r.rateDate||r.docDate||l.date,'date','required')+zero('Банковская комиссия, RUB','fee',l.fee)+field('Ответственный','owner',l.owner,'text','required')+zero('Ставка ЛТТК, %','ltRate',l.ltRate??0.5)+field('Комментарий финансиста','note',l.note)+'</div>'+(!fresh?'<p>'+btn('Исключить из плана','remove',l.id)+' '+(l.rid?btn('Открыть заявку','detail',l.rid):'')+'</p>':''),'Сохранить',v=>{
+ if(!fresh&&l.rid&&(l.pending||l.date<db.calendar.today))return Planner.details(l);
+ modal(fresh?(extra?'Добавить расход':'Добавить в план · '+r.id):'Строка плана · '+r.company,'<h3>'+E(r.company||'Операция без заявки')+'</h3><div class="fields">'+(extra?field('Наименование операции','title',l.title,'text','required'):'')+field('Дата плана','date',l.date,'date','required min="'+db.calendar.today+'"')+(extra?'':pick('Счёт списания','payer',payerOptions(payCur(r)),l.payer||r.payer||payerOptions(payCur(r))[0]))+pick('Тип операции','operation',extra?operations:['Оплата','ЛТТК'],operation(l))+(extra?num('Сумма расхода, RUB','amount',l.amount):'<label>Сумма заявки<input readonly value="'+cash(max,r.cur)+'"></label>')+field('Курс за номинал','rate',l.rate,'number','required min="0.00000001" step="any"')+field('Номинал','nominal',l.nominal||1,'number','required min="1" step="1"')+field('Дата курса','rateDate',l.rateDate||r.rateDate||r.docDate||l.date,'date','required')+zero('Банковская комиссия, RUB','fee',l.fee)+field('Ответственный','owner',l.owner,'text','required')+zero('Ставка ЛТТК, %','ltRate',l.ltRate??0.5)+field('Комментарий финансиста','note',l.note)+'</div>'+(!fresh?'<p>'+(l.part?'':btn('Исключить из плана','remove',l.id))+' '+(l.rid?btn('Открыть заявку','detail',l.rid):'')+'</p>':''),'Сохранить',v=>{
  if(r.cur==='RUB'&&(+v.rate!==1||+v.nominal!==1))throw Error('Для RUB курс и номинал равны 1.');
- const before=clone(l);Object.assign(l,v,{amount:extra?+v.amount:max,rate:+v.rate,nominal:+v.nominal,fee:+v.fee});if(fresh)db.lines.push(l);audit(by(l.rid),fresh?'Включена в план на '+fmt(l.date):changes(before,l));date=l.date;sel.clear();go('plan');notify('План сохранён')});
+ const before=clone(l);Object.assign(l,v,{amount:extra?+v.amount:max,rate:+v.rate,nominal:+v.nominal,fee:+v.fee});if(fresh){if(!extra){Planner.add([l]);sel.clear();return ()=>go('calendar')}db.lines.push(l)}else if(l.rid&&before.date!==l.date){if(!v.note.trim()||v.note===before.note)throw Error('Укажите новую причину переноса в комментарии.');l.date=before.date;Planner.move(l,v.date,v.note);return ()=>go('calendar')}audit(by(l.rid),fresh?'Включена в план на '+fmt(l.date):changes(before,l));date=l.date;sel.clear();if(fresh)selections.delete('plan');return ()=>{if(l.pending){Planner.focus(l.date,Planner.account(l));go('calendar');notify('Данные изменились. Подтвердите план заново.')}else{go('plan');notify('План сохранён')}}});
 }
 function add(ids){
- const rs=ids.map(by).filter(Boolean);if(!rs.length)return notify('Выберите заявки для плана');
- try{verifyInvoices(rs)}catch(err){return notify(err.message)}
- const blocked=rs.find(r=>blockReason(r));
- if(blocked)return notify(blockReason(blocked));
- if(rs.some(r=>available(r)<=0))return notify('У одной из заявок нет доступного остатка');
- if(rs.length===1)return editLine(null,rs[0]);
- modal('Добавить заявки в план','<p>'+rs.map(r=>E(r.id)+' · '+cash(available(r),r.cur)).join('<br>')+'</p>'+field('Дата плана','date',date,'date','required'),'Добавить',v=>{date=v.date;for(const r of rs){db.lines.push({id:uid(),rid:r.id,date,amount:available(r),rate:r.rate,owner:r.owner,act:r.act,actDate:r.actDate,note:r.note||'',fee:0});audit(r,'Включена в план на '+fmt(date))}sel.clear();go('plan')});
+ const rs=[...new Set(ids)].map(by).filter(Boolean);
+ if(!rs.length)return notify('Выберите заявки для плана');
+ if(rs.length===1&&available(rs[0])>0)return editLine(null,rs[0]);
+ const seen=[];
+ const parts=rs.map((r,i)=>{
+  const existing=db.lines.find(l=>l.rid&&!l.reg&&sameInvoice(by(l.rid),r));
+  const why=blockReason(r)||(existing?'Уже в плане на '+fmt(existing.date):!eligible(r)?r.status:available(r)<=0?'Нет свободного остатка':!planSource(r)?'Нет курса':seen.some(a=>sameInvoice(a,r))?'Повтор счёта в выборе':'');
+  if(!why)seen.push(r);
+  const source=planSource(r);
+  return '<section class="batchBill"><label><input type="checkbox" name="take'+i+'" '+(why?'disabled':'checked')+'><span><b>'+E(r.company)+'</b><small>'+E(r.id)+' · '+E(r.invoice)+' · '+E(r.owner)+'</small></span></label>'+
+   (why?'<div class="negative">'+E(why)+'</div>':'<div><b>'+cash(available(r),r.cur)+'</b>'+
+   (r.cur==='RUB'?'':'<small>Курс '+source.rate+' за '+source.nominal+' от '+fmt(source.rateDate)+' · '+cash(rub(available(r),source.rate,source.nominal))+'</small>')+
+   '<small>'+(approved(r)?'К оплате':'Только прогноз')+'</small></div>')+'</section>';
+ });
+ const chosen=v=>rs.filter((r,i)=>v['take'+i]);
+ modal('Добавить в план · '+rs.length,field('Общая дата плана','date',date<db.calendar.today?db.calendar.today:date,'date','required min="'+db.calendar.today+'"')+
+ '<p>Счета попадут в календарь на весь неоплаченный остаток. После подтверждения появятся запланированные заявки. Сроки счетов сохранятся.</p>'+parts.join('')+'<div class="batchSum" role="status"></div>','Добавить в план',v=>{
+  const items=chosen(v);
+  if(!items.length)throw Error('Выберите доступные счета.');
+  verifyInvoices(items);
+  const rows=items.map(r=>{
+   const amount=available(r),quote=planSource(r);
+   if(!amount||!quote)throw Error('Перепроверьте '+r.id+' и его остаток.');
+   return {id:uid(),rid:r.id,date:v.date,amount,...quote,owner:r.owner,operation:'Оплата',act:r.act,actDate:r.actDate,note:'',fee:0};
+  });
+  Planner.add(rows);date=v.date;
+  for(const r of items)audit(r,'Включена в план на '+fmt(date));
+  sel.clear();selections.delete('plan');
+  return ()=>{go('calendar');notify('Добавлено счетов · '+rows.length+' на '+fmt(date))};
+ });
+ const form=dialog.querySelector('form');
+ function refresh(){
+  const items=chosen(Object.fromEntries(new FormData(form)));
+  form.querySelector('footer .primary').disabled=!items.length;
+  form.querySelector('.batchSum').textContent='В план · '+items.length+' из '+rs.length+(items.length?' · '+totals(items.map(r=>({cur:r.cur,amount:available(r)}))):'');
+ }
+ form.onchange=refresh;refresh();dialog.scrollTop=0;
 }
 function preparedRow({r,l,bank,amount},payer){
  return {...clone(l),debitCurrency:payCur(r),residence:residence(r),basis:r.basis,vat:vatRate(r),contractDate:r.contractDate||'2026-12-01',rateDate:l.rateDate||r.rateDate||r.docDate||l.date,nominal:l.nominal||1,lid:l.id,planAmount:l.amount,amount,bank:bank&&clone(bank),account:bank?.settlementAccount,payer,
@@ -1013,7 +1126,7 @@ function preparedRow({r,l,bank,amount},payer){
 }
 function reserveRow(item,g,name,id){
  const {l,r,bank,amount,row}=item;
- l.planAmount=l.amount;
+ l.planAmount=l.amount;l.payer=row.payer;
  l.amount=amount;
  l.reg=g.id;
  setBank(r,bank);
@@ -1065,7 +1178,7 @@ function prepare(){
  const fields=rows.map((l,i)=>{
   const r=model(l);
   return '<section class="paymentLine"><div class="fields"><label><span><input type="checkbox" name="use'+i+'" checked> '+E(r.company)+'</span><small>'+E(l.rid||l.title)+' · '+E(r.invoice)+' · '+dealLink(r)+'</small><small>В плане '+cash(l.amount,r.cur)+'</small></label>'+
-    num('К оплате, '+r.cur,'a'+i,l.amount,l.amount)+'</div><p>'+tag(routeKey(r))+' '+(direct(r)?'1С':'XLSX')+' · '+payCur(r)+'</p><div id="convert'+i+'"></div>'+pick('Плательщик и счёт · '+payCur(r),'payer'+i,payerOptions(payCur(r)),payerOptions(payCur(r))[0])+
+    num('К оплате, '+r.cur,'a'+i,l.amount,l.amount)+'</div><p>'+tag(routeKey(r))+' '+(direct(r)?'1С':'XLSX')+' · '+payCur(r)+'</p><div id="convert'+i+'"></div>'+pick('Плательщик и счёт · '+payCur(r),'payer'+i,payerOptions(payCur(r)),l.payer||payerOptions(payCur(r))[0])+
     (r.id?'<p>'+docButton(r)+'</p>'+field('Договор','contract'+i,r.contract||'','text','required')+bankSelect(r,'bank'+i):'<p class="note">Расход без заявки учитывается только в плане. Для ПП нужна заявка с реквизитами.</p>')+'<div id="target'+i+'"></div></section>';
  }).join('');
  const payer='';
@@ -1197,6 +1310,12 @@ function prepare(){
  form.oninput=update;
  update();
 }
+function exportLink(cell,kind,id){
+ if(!cell||!id)return;
+ const url=new URL(location.href);
+ url.hash=kind+'/'+encodeURIComponent(id);
+ cell.l={Target:url.href,Tooltip:kind==='deal'?'Открыть сделку':'Открыть акт в СУП'};
+}
 function exportRegister(g,verify=false){
  if(reg(g.id)!==g||localStorage.getItem(KEY)!==savedState)return notify('Состав изменился. Откройте реестр заново.');
  if(g.withdrawn)return notify('Реестр недоступен');
@@ -1215,12 +1334,10 @@ function exportRegister(g,verify=false){
  ]);
  const sheet=XLSX.utils.aoa_to_sheet([headers,...rows],{dateNF:'dd"."mm"."yyyy'});
  rows.forEach((row,i)=>{
-  if(row[11]&&row[2]&&location.protocol.startsWith('http')){
-   const link=new URL(location.href);link.hash='request/'+encodeURIComponent(row[2]);
-   sheet['L'+(i+2)].l={Target:link.href,Tooltip:'Открыть файл акта в СУП'};
-  }
+  const x=g.rows[i];
+  if(x.deal)exportLink(sheet['E'+(i+2)],'deal',x.dealId||x.deal);
+  if(row[11])exportLink(sheet['L'+(i+2)],'request',row[2]);
  });
- 
  sheet['!autofilter']={ref:sheet['!ref']};
  sheet['!cols']=headers.map(h=>({wch:Math.max(18,h.length+6)}));
  const book=XLSX.utils.book_new();
@@ -1335,7 +1452,7 @@ function orders(g){
 function registers(){
  return table(['Реестр','Дата оплаты','Контрагент','Номер ПП','Счёт на оплату','К оплате','Статус реестра','Отметка банка','Предупреждение',''],db.regs.filter(g=>!g.withdrawn).flatMap(g=>orders(g).map(([name,items])=>{
   const st=registryStatus(g);
-  return '<tr><td>'+btn(g.id,'reg',g.id,'link')+'</td><td>'+fmt(g.date)+'</td><td>'+E(items[0].company)+'<small>'+routeKey(items[0])+' · '+(direct(items[0])?'1С':'XLSX')+'</small>'+'</td><td>'+btn(name,'reg',g.id,'link')+'</td><td>'+items.map(x=>'<div>'+E(x.invoice||x.title)+' · '+cash(x.amount,x.cur)+'</div>').join('')+'</td><td class="num"><b>'+orderTotal(items)+'</b></td><td>'+tag(st)+'</td><td>'+(items.some(x=>x.bankSent)?'Отправлено в банк':'—')+'</td><td>'+(warningText(g,items[0])||'—')+'</td><td>'+btn('Открыть','reg',g.id,'link')+'</td></tr>';
+  return '<tr><td>'+btn(g.id,'reg',g.id,'link')+'</td><td>'+fmt(g.date)+'</td><td>'+E(items[0].company)+'<small>'+routeKey(items[0])+' · '+(direct(items[0])?'1С':'XLSX')+'</small>'+'</td><td>'+btn(name,'reg',g.id,'link')+'</td><td>'+items.map(x=>'<div>'+(line(x.lid)?.planNo?Planner.link(line(x.lid))+' · ':'')+E(x.invoice||x.title)+' · '+cash(x.amount,x.cur)+'</div>').join('')+'</td><td class="num"><b>'+orderTotal(items)+'</b></td><td>'+tag(st)+'</td><td>'+(items.some(x=>x.bankSent)?'Отправлено в банк':'—')+'</td><td>'+(warningText(g,items[0])||'—')+'</td><td>'+btn('Открыть','reg',g.id,'link')+'</td></tr>';
  })).join(''));
 }
 function mergeIssue(rows){
@@ -1373,6 +1490,7 @@ function registerHistory(g){
 }
 function registerLock(g){
  if(g.withdrawn)return 'Архивный реестр.';
+ if(g.rows.every(x=>x.deleted))return 'Все ПП удалены в 1С. Повторная отправка недоступна.';
  if(bankSent(g))return 'Отправлено в банк. Состав всего реестра доступен только для чтения.';
  if(g.pending)return 'Реестр отправлен. Ожидается ответ 1С.';
  if(g.received)return 'XLSX получен бухгалтерией.';
@@ -1452,9 +1570,9 @@ function openReg(g,message=''){
    (first.doc1c?'<small>'+E(first.doc1c)+' от '+fmt(first.doc1cDate)+'</small>':'')+
    (first.deleted?tag('Удалено в 1С',true):g.sent&&left?btn('Удаление в 1С · бухгалтер','delete1c',first.lid,'link'):'')+'</div>'+
    (first.account?'<p>Плательщик и счёт · '+E(payerFull(first))+' · '+E(first.contract||'Без договора')+'</p>'+(first.bank?bankInfo(first.bank):E(first.account)):'')+
-   table(['Заявка','Сделка','Счёт на оплату','К оплате','Оплачено','Статус оплаты'],items.map(x=>'<tr><td>'+(x.rid?btn(x.rid,'detail',x.rid,'link'):E(x.title))+'</td><td>'+dealLink(x)+'<small>'+E(x.internal)+'</small></td><td>'+E(x.invoice||'—')+'<small>'+docButton(by(x.rid))+'</small></td><td>'+cash(x.amount,x.cur)+(x.cur!=='RUB'?'<small>Курс '+x.rate+' за '+(x.nominal||1)+' от '+fmt(x.rateDate)+' · '+cash(base(x))+'</small>':'')+'</td><td>'+cash(x.paid,x.cur)+'</td><td>'+E(paymentState(by(x.rid)))+'</td></tr>').join(''))+
+   table(['Заявка','Сделка','Счёт на оплату','К оплате','Оплачено','Статус оплаты'],items.map(x=>'<tr><td>'+(x.rid?(line(x.lid)?.planNo?Planner.link(line(x.lid))+'<br>':'')+btn(x.rid,'detail',x.rid,'link'):E(x.title))+'</td><td>'+dealLink(x)+'<small>'+E(x.internal)+'</small></td><td>'+E(x.invoice||'—')+'<small>'+docButton(by(x.rid))+'</small></td><td>'+cash(x.amount,x.cur)+(x.cur!=='RUB'?'<small>Курс '+x.rate+' за '+(x.nominal||1)+' от '+fmt(x.rateDate)+' · '+cash(base(x))+'</small>':'')+'</td><td>'+cash(x.paid,x.cur)+'</td><td>'+E(paymentState(by(x.rid)))+'</td></tr>').join(''))+
    (items.some(x=>x.bankSent)?tag('Отправлено в банк'):(g.sent||g.received)&&!first.deleted&&left?btn('Отправлено в банк','bankSent',first.lid):'')+
-   notice+(g.withdrawn||first.deleted||!(g.sent||g.received)?'':left?'<p>'+btn('Прикрепить оплату','pay',first.lid)+' · В работе '+cash(total(items.filter(unfinished),outstanding),payCur(first))+'</p>':tag(items.every(x=>x.paid===x.amount)?'Оплачено':'Выполнено'))+paymentHistory(items)+
+   notice+(g.withdrawn||first.deleted||!(g.sent||g.received)?'':left?'<p>'+btn('Прикрепить оплату','pay',first.lid)+(items.some(x=>x.paid>0)?' '+btn('Завершить без доплаты','finishOrder',first.lid):'')+' · В работе '+cash(total(items.filter(unfinished),outstanding),payCur(first))+'</p>':tag(items.every(x=>x.paid===x.amount)?'Оплачено':'Завершено без доплаты'))+paymentHistory(items)+
    '<div class="bar"><small>Учебная проверка · '+E(name)+'</small>'+
    (warningsFor(g,first).length?btn('Завершить сверку','recheck',first.lid,'link'):btn('Ошибка обмена','review',first.lid,'link'))+'</div>';
  }).join('');
@@ -1496,6 +1614,20 @@ function openReg(g,message=''){
 function outstanding(x){
  if(x.payments?.some(p=>p.factRate&&p.factRate!==x.rate))return payValue(x,rnd(x.amount-x.paid));
  return Math.max(0,rnd(payValue(x)-total(x.payments||[],p=>p.bankPart??payValue(x,p.amount))));
+}
+function finishOrder(l){
+ const g=reg(l.reg),[name,items]=orders(g).find(([,xs])=>xs.some(x=>x.lid===l.id));
+ const valid=()=>!g.withdrawn&&(g.sent||g.received)&&items.some(x=>x.paid>0)&&items.some(unfinished);
+ if(!valid())return notify('Проверьте состояние поручения.');
+ modal('Завершить без доплаты · '+name,'<p>Учебное подтверждение завершения ПП бухгалтерией. Уже полученные оплаты сохранятся. Новый платёж не создаётся.</p>'+
+  finRows(['Счёт','Оплачено по ПП','Можно запланировать'],items.map(x=>[x.invoice,cash(x.paid,x.cur),cash(Math.max(0,debt(by(x.rid))),x.cur)]))+
+  field('Основание','reason','','text','required'),'Завершить без доплаты',v=>{
+   if(!valid()||!v.reason.trim())throw Error('Укажите основание и проверьте состояние ПП.');
+   for(const x of items){x.final=true;x.feeCancelled=!x.feePosted;audit(by(x.rid),name+' · Завершено без доплаты · '+v.reason)}
+   logOrders(g,'Завершено без доплаты · '+name,[],orderSnapshot([[name,items]]),v.reason);
+   normalizePlans();return ()=>openReg(g);
+  });
+ cancelToDraft(g);
 }
 function payment(l){
  const g=reg(l.reg);
@@ -1594,24 +1726,33 @@ function paymentHistory(items){
   p.parts.map(x=>'<div>'+E(x.invoice)+' · '+cash(x.amount,payCur(items[0]))+'</div>').join('')+'</td><td>'+tag(total(p.parts,x=>x.amount)>=p.actual?'Распределен':'Частично распределен')+'</td></tr>').join(''));
 }
 function exportPlan(){
- const b=dayData(),ls=lines(),val=n=>Number.isFinite(n)?n:'Нет данных',calc=n=>Number.isFinite(n)?n:'Не рассчитано';
- const data=[['Реестр счетов',fmt(date),b.state,'Демо'],['Начало дня',val(b.opening),'Текущий баланс',val(b.balance)],['План прихода',val(b.plannedIn),'Факт прихода',val(b.income),'Факт расхода',val(b.out)],['Доступно с учётом резерва',calc(b.free),'Осталось получить',val(b.expected)]];
- data.push([],['Ответственный','Сделка','Номер счёта','Счёт на оплату','Контрагент','Дата счёта','Акт',...currencies.map(c=>'Расход, '+c),'Комментарий','Статус оплаты','Тип операции','Банковская комиссия, RUB','Ставка ЛТТК, %','Комиссия ЛТТК, RUB','Долг ЛТГФ, RUB']);
+ const b=dayData(),ls=dailyLines(),val=n=>Number.isFinite(n)?n:'Нет данных',calc=n=>Number.isFinite(n)?n:'Не рассчитано';
+ const data=[['Запланированные заявки на оплату',fmt(date),b.state,'Демо'],['Начало дня',val(b.opening),'Текущий баланс',val(b.balance)],['План прихода',val(b.plannedIn),'Факт прихода',val(b.income),'Факт расхода',val(b.out)],['Доступно с учётом резерва',calc(b.free),'Осталось получить',val(b.expected)]];
+ data.push([],['Ответственный','Сделка','Номер счёта','Счёт на оплату','Контрагент','Дата счёта','Акт',...currencies.map(c=>'Расход, '+c),'Комментарий','Статус оплаты','Тип операции','Банковская комиссия, RUB','Ставка ЛТТК, %','Комиссия ЛТТК, RUB','Долг ЛТГФ, RUB','Запланированная заявка','Исходная заявка']);
  for(const l of ls){
    const r=model(l),op=operation(l);
-   data.push([l.owner,r.deal||'',r.internal||'',r.invoice||'',r.company,fmt(r.docDate),actLabel(r),...currencies.map(c=>c==='RUB'?base(l):c===r.cur?l.amount:null),[r.comment,l.note].filter(Boolean).join(' / '),paymentState(r),op,bankFee(l),ltRate(l),ltCommission(l),ltDebt(l)]);
+   data.push([l.owner,r.deal||'',r.internal||'',r.invoice||'',r.company,fmt(r.docDate),actLabel(r),...currencies.map(c=>c==='RUB'?base(l):c===r.cur?l.amount:null),[r.comment,l.note].filter(Boolean).join(' / '),paymentState(r),op,bankFee(l),ltRate(l),ltCommission(l),ltDebt(l),l.planNo||'',l.rid||'']);
  }
- data.push(['Расход по валютам без комиссий',null,null,null,null,null,null,...currencies.map(c=>total(ls.filter(l=>operation(l)==='Оплата'&&(c==='RUB'||model(l).cur===c)),c==='RUB'?base:l=>l.amount))]);
+ data.push(['Расход по валютам без комиссий',null,null,null,null,null,null,...currencies.map(c=>total(ls.filter(l=>debitLine(l)&&(c==='RUB'||model(l).cur===c)),c==='RUB'?base:l=>l.amount))]);
  data.push(['Долг ЛТГФ по ЛТТК',total(ls.filter(l=>operation(l)==='ЛТТК'),ltDebt)]);
  data.push([],['Осталось оплатить без комиссии',b.unpaid],['Ожидаемые комиссии',b.fees],['Итого к оплате, RUB',b.expense],['Резерв',b.reserve],['После оплат',calc(b.after)],['Прогнозируемый остаток',calc(b.forecast)]);
  for(const x of currencyBreakdown(b))data.push([x.c,val(x.balance),'Потребность',x.need,'После оплат',calc(x.rest)]);
- const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet(data);ws['!cols']=data[5].map((h,i)=>({wch:Math.max([36,19,24,24,30,18,14][i]||20,h.length+6)}));ws['!autofilter']={ref:'A6:U'+(6+ls.length)};XLSX.utils.book_append_sheet(wb,ws,'План на '+fmt(date));XLSX.writeFile(wb,'Реестр счетов — '+fmt(date)+'.xlsx');
+ const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet(data);ls.forEach((l,i)=>{const r=model(l);if(r.deal)exportLink(ws['B'+(7+i)],'deal',r.dealId||r.deal)});
+ ws['!cols']=data[5].map((h,i)=>({wch:Math.max([36,19,24,24,30,18,14][i]||20,h.length+6)}));ws['!autofilter']={ref:'A6:W'+(6+ls.length)};XLSX.utils.book_append_sheet(wb,ws,'План на '+fmt(date));XLSX.writeFile(wb,'Запланированные заявки — '+fmt(date)+'.xlsx');
 }
 document.addEventListener('click',e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action,id=el.dataset.id,r=by(id),l=line(id);
  switch(a){
+ case 'resetPicked':sel.clear();render();break;
+ case 'pickVisible':{
+  const enabled=[...view.querySelectorAll('tr:not([hidden]) [data-select]:enabled')];
+  const all=enabled.every(e=>sel.has(e.dataset.select));
+  for(const e of enabled)if(all)sel.delete(e.dataset.select);else sel.add(e.dataset.select);
+  render();break;
+ }
  case 'checkFile':validateFile(reg(id));break;
  case 'tomorrow':nextDemoDay(reg(id));break;
  case 'terms':editTerms(l);break;
+ case 'finishOrder':finishOrder(l);break;
  case 'delete1c':deletedOrder(l);break;
  case 'docs':showEvidence(r);break;
  case 'preview':{const [rid,index]=id.split('|');showEvidence(by(rid),index);break}
@@ -1626,9 +1767,9 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-action]')
   commitChange(()=>exchange(a,id)).then(next=>next()).catch(err=>{dialog.close();notify(err.message)});break;
  case 'deleteDraft':deleteDraft(reg(id));break;
  case 'receiveFile':case 'sendOrder':confirmTransfer(reg(id),a);break;
- case 'columns':showCurrencies=!showCurrencies;if(!showCurrencies)for(const c of currencies)selections.get('plan')?.delete('Расход, '+c);render();break;case 'close':dialog.close();break;case 'plan':case 'requests':go(a);break;case 'detail':detail(r);break;case 'edit':editRequest(r);break;case 'create':editRequest();break;case 'editLine':editLine(l);break;case 'extra':editLine();break;case 'reg':openReg(reg(id));break;case 'pay':payment(l);break;case 'add':add([...sel]);break;case 'addOne':add([id]);break;case 'prepare':prepare();break;case 'exportRegister':exportRegister(reg(id));break;case 'export':exportPlan();break;
+ case 'columns':showCurrencies=!showCurrencies;if(!showCurrencies)for(const c of currencies)selections.get('plan')?.delete('Расход, '+c);render();break;case 'close':dialog.close();break;case 'plan':case 'registers':case 'requests':go(a);break;case 'detail':detail(r);break;case 'edit':editRequest(r);break;case 'create':editRequest();break;case 'editLine':editLine(l);break;case 'extra':editLine();break;case 'reg':openReg(reg(id));break;case 'pay':payment(l);break;case 'add':add([...sel]);break;case 'addOne':add([id]);break;case 'prepare':prepare();break;case 'exportRegister':exportRegister(reg(id));break;case 'export':exportPlan();break;
  case 'approve':{const rs=db.requests.filter(r=>sel.has(r.id)&&r.status==='На согласовании');if(!rs.length)return notify('Выберите заявки на согласовании');modal('Согласовать заявки','<p>'+rs.map(r=>E(r.id)).join(', ')+'</p>','Согласовать',()=>{rs.forEach(r=>{r.status='Зафиксировано';audit(r,'Заявка согласована')});sel.clear()});break}
- case 'remove':modal('Исключить из плана','<div class="fields">'+field('Причина','reason','','text','required')+'</div>','Исключить',v=>{const r=by(l.rid);if(r){r.note=v.reason;audit(r,'Исключена из плана · '+v.reason)}db.lines=db.lines.filter(x=>x.id!==id);sel.delete(id)});break;
+ case 'remove':modal('Исключить из плана','<div class="fields">'+field('Причина','reason','','text','required')+'</div>','Исключить',v=>{const r=by(l.rid);if(r)Planner.log(l,'Исключена из плана',l.planNo,'Без даты',v.reason);db.lines=db.lines.filter(x=>x.id!==id);sel.delete(id)});break;
 
  case 'balance':showDay();break;
  case 'jumpDay':dialog.close();date=id;sel.clear();render();break;
@@ -1639,9 +1780,9 @@ document.addEventListener('click',e=>{const el=e.target.closest('[data-action]')
  }
 });
 document.addEventListener('change',e=>{const el=e.target;if(el.dataset.select){el.checked?sel.add(el.dataset.select):sel.delete(el.dataset.select);render();return}
- switch(el.id){case 'day':if(!el.value)return;date=el.value;break;case 'cur':currency=el.value;break;case 'who':who=el.value;break;case 'status':status=el.value;break;case 'urg':urgent=el.value;break;case 'openOnly':onlyOpen=el.checked;break;case 'due':due=el.value;break;default:return}sel.clear();render()});
-document.addEventListener('input',e=>{if(e.target.id==='search'){q=e.target.value;sel.clear();render();document.querySelector('#search').focus()}});
-window.addEventListener('hashchange',()=>{sel.clear();q=who=currency=status=due='';urgent='';onlyOpen=false;render()});
+ switch(el.id){case 'day':if(!el.value)return;date=el.value;break;case 'cur':currency=el.value;break;case 'who':who=el.value;break;case 'status':status=el.value;break;case 'urg':urgent=el.value;break;case 'openOnly':onlyOpen=el.checked;break;case 'due':due=el.value;break;default:return}if(route()!=='requests')sel.clear();render()});
+document.addEventListener('input',e=>{if(e.target.id==='search'){q=e.target.value;if(route()!=='requests')sel.clear();render();document.querySelector('#search').focus()}});
+window.addEventListener('hashchange',()=>{sel.clear();Planner.restore();q=who=currency=status=due='';urgent='';onlyOpen=false;render()});
 window.addEventListener('storage',e=>{if(e.key===KEY&&e.newValue){savedState=e.newValue;db=JSON.parse(e.newValue);if(dialog.open)dialog.close();sel.clear();render();notify('Данные обновлены в другой вкладке')}});
 document.addEventListener('change',e=>{
  const el=e.target;
@@ -1651,6 +1792,14 @@ document.addEventListener('change',e=>{
   : by(el.dataset.bank);
  el.nextElementSibling.innerHTML=bankInfo(bankOf({...r,residence:el.form.elements.residence?.value||residence(r)},el.value));
 });
+// Исправляем старую учебную подстановку 1 только для ручной заявки без даты курса.
+for(const r of db.requests){
+ if(r.source!=='Ручная'||r.cur==='RUB'||r.rateDate||r.rate!==1)continue;
+ const quote=manualQuote(r.cur,r.createdAt||DAY);
+ if(!quote)continue;
+ Object.assign(r,quote);
+ for(const l of db.lines.filter(l=>l.rid===r.id&&!l.reg&&l.rate===1&&!l.rateDate))Object.assign(l,quote);
+}
 for(const g of db.regs)for(const x of g.rows){
  if(!x.residence){
   x.residence=x.cur!=='RUB'?'Нерезидент':'Резидент';
@@ -1664,5 +1813,5 @@ if (!db.invoiceRules||!db.appendExample) {
  seedAppendExample();
  migrate();save();
 } else if(db.labelsVersion!==8){migrate();save()} else {
- render();
+ save();
 }
